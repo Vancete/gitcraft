@@ -267,20 +267,27 @@ impl App {
     }
 
     fn pick_existing(&mut self, ctx: &egui::Context) {
-        if let Some(dir) = rfd::FileDialog::new()
-            .set_title("Open a git repository")
-            .pick_folder()
-        {
-            self.open_repo(&dir, ctx);
+        match crate::desktop_integration::pick_folder(
+            "Open a git repository",
+            self.settings.wsl_integration,
+        ) {
+            Ok(Some(dir)) => self.open_repo(&dir, ctx),
+            Ok(None) => {}
+            Err(e) => self.error = Some(e),
         }
     }
 
     fn pick_new(&mut self, ctx: &egui::Context) {
-        let Some(dir) = rfd::FileDialog::new()
-            .set_title("Choose a folder for the new repository")
-            .pick_folder()
-        else {
-            return;
+        let dir = match crate::desktop_integration::pick_folder(
+            "Choose a folder for the new repository",
+            self.settings.wsl_integration,
+        ) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
         };
         // Already the root of a repository: just open it rather than re-initialising.
         if let Ok(root) = git::toplevel(&dir)
@@ -760,7 +767,12 @@ impl App {
                                     );
                                 });
                             if ui.button("Open the release page").clicked() {
-                                let _ = open::that_detached(&release.url);
+                                if let Err(e) = crate::desktop_integration::open_url(
+                                    &release.url,
+                                    self.settings.wsl_integration,
+                                ) {
+                                    self.error = Some(format!("Could not open URL: {e}"));
+                                }
                             }
                             if ui.button("Skip this version").clicked() {
                                 self.skipped_version = release.version.clone();
@@ -938,10 +950,12 @@ impl App {
                     if ui
                         .add(egui::Button::new("Browse…").min_size(vec2(80.0, 28.0)))
                         .clicked()
-                        && let Some(dir) =
-                            rfd::FileDialog::new().set_title("Clone into").pick_folder()
                     {
-                        form.parent = dir.display().to_string();
+                        match crate::desktop_integration::pick_folder("Clone into", self.settings.wsl_integration) {
+                            Ok(Some(dir)) => form.parent = dir.display().to_string(),
+                            Ok(None) => {},
+                            Err(e) => form.error = Some(e),
+                        }
                     }
                 });
                 ui.add_space(6.0);

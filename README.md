@@ -178,6 +178,12 @@ Linux needs the usual eframe system packages (e.g. `libxkbcommon-dev`, `libgtk-3
 file dialogs, `libdbus-1-dev` for notifications). Pull requests need the GitHub CLI (`gh`) or
 GitLab CLI (`glab`), logged in.
 
+When running the Linux app in WSL, enable **Settings → WSL → Use Linux desktop integration in
+WSL** if the folder chooser or links do not use the Linux desktop. This uses `zenity` for folder
+selection and `xdg-open` for links; install them inside the Linux distribution and configure its
+default browser. The option is off by default. If the Linux browser association points to a
+Windows launcher such as `wslview`, change the Linux default browser as well.
+
 ### Looking at the UI headlessly
 
 `examples/ui_shot.rs` drives the app without a window (egui_kittest) and saves PNGs:

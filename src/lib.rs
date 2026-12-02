@@ -5,6 +5,7 @@ pub mod askpass;
 mod avatars;
 mod code_theme;
 mod desktop_entry;
+mod desktop_integration;
 mod forge;
 mod git;
 mod graph;
