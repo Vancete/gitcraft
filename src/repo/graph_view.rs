@@ -35,6 +35,78 @@ const HANDLE_WIDTH: f32 = 2.0;
 const HANDLE_GAP: f32 = 5.0;
 const AVATAR_D: f32 = 20.0;
 
+/// Distinct hues for successive rows; the sequence repeats for longer histories.
+const ROW_TINTS: [Color32; 20] = [
+    Color32::from_rgb(240, 90, 90),
+    Color32::from_rgb(75, 160, 230),
+    Color32::from_rgb(230, 160, 65),
+    Color32::from_rgb(100, 190, 130),
+    Color32::from_rgb(175, 115, 220),
+    Color32::from_rgb(75, 190, 190),
+    Color32::from_rgb(235, 120, 165),
+    Color32::from_rgb(155, 175, 70),
+    Color32::from_rgb(125, 135, 235),
+    Color32::from_rgb(215, 125, 85),
+    Color32::from_rgb(85, 180, 155),
+    Color32::from_rgb(210, 115, 210),
+    Color32::from_rgb(180, 165, 90),
+    Color32::from_rgb(90, 150, 180),
+    Color32::from_rgb(225, 145, 130),
+    Color32::from_rgb(120, 180, 90),
+    Color32::from_rgb(150, 120, 185),
+    Color32::from_rgb(190, 150, 110),
+    Color32::from_rgb(95, 175, 215),
+    Color32::from_rgb(195, 115, 145),
+];
+
+/// Use the actual background, including imported themes, rather than the theme name.
+fn dark_graph(t: Tokens) -> bool {
+    u32::from(t.dock.r()) * 299 + u32::from(t.dock.g()) * 587 + u32::from(t.dock.b()) * 114
+        < 128_000
+}
+
+fn row_background(t: Tokens, index: usize, hovered: bool, selected: bool) -> Color32 {
+    let tint = ROW_TINTS[index % ROW_TINTS.len()];
+    let base = if selected { t.row_selected } else { t.dock };
+    if dark_graph(t) {
+        // Equalise perceived brightness so warm and cool rows have a consistent shade. Hover
+        // lifts the whole shade instead of making its hue more saturated.
+        let luminance = (299 * i32::from(tint.r())
+            + 587 * i32::from(tint.g())
+            + 114 * i32::from(tint.b())) as f32
+            / 1000.0;
+        let channel = |base: u8, tint: u8| {
+            let chroma = if selected {
+                0.0
+            } else {
+                (f32::from(tint) - luminance) * 0.22
+            };
+            let lift = if selected { 0.0 } else { 4.0 };
+            (f32::from(base) + chroma + lift + if hovered { 10.0 } else { 0.0 })
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        return Color32::from_rgb(
+            channel(base.r(), tint.r()),
+            channel(base.g(), tint.g()),
+            channel(base.b(), tint.b()),
+        );
+    }
+    let amount = if selected {
+        if hovered { 0.06 } else { 0.0 }
+    } else if hovered {
+        0.24
+    } else {
+        0.12
+    };
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount).round() as u8;
+    Color32::from_rgb(
+        mix(base.r(), tint.r()),
+        mix(base.g(), tint.g()),
+        mix(base.b(), tint.b()),
+    )
+}
+
 /// Keeps the widths after a drag of `bar` from the preferred `prefs` in the settings.
 /// Only what changed: hidden columns keep their width. The graph keeps its fit to the lanes
 /// unless its own bar is dragged: dragging another bar in a narrow view would otherwise save
@@ -275,7 +347,8 @@ impl RepoTab {
                     );
                     continue;
                 }
-                let resp = self.commit_row(ui, i, cols, lanes, now, acts);
+                let resp =
+                    self.commit_row(ui, i, cols, lanes, now, settings.color_commit_rows, acts);
                 if resp.clicked() {
                     // Ctrl+click: compare the selected commit with this one.
                     let compare = ui
@@ -890,6 +963,7 @@ impl RepoTab {
         cols: Cols,
         lanes: usize,
         now: i64,
+        color_rows: bool,
         acts: &mut Vec<Action>,
     ) -> Response {
         let t = Tokens::get(ui.ctx());
@@ -902,14 +976,24 @@ impl RepoTab {
         let is_wip = commit.hash == WIP_HASH;
         let stash = self.stash_at(i).and_then(|s| self.stashes.get(s));
         let is_match = self.search.matches.contains(&commit.hash);
-        // The row's own band, without the gap.
-        let band = rect.shrink2(vec2(0.0, ROW_GAP / 2.0));
+        // In dark themes, contiguous fills avoid black stripes between the tinted rows.
+        let band = if color_rows && dark_graph(t) {
+            rect
+        } else {
+            rect.shrink2(vec2(0.0, ROW_GAP / 2.0))
+        };
 
-        if self.selected == Some(i) {
-            painter.rect_filled(band, 0.0, t.row_selected);
+        let background = if color_rows {
+            row_background(t, i, resp.hovered(), self.selected == Some(i))
+        } else if self.selected == Some(i) {
+            t.row_selected
         } else if resp.hovered() {
-            painter.rect_filled(band, 0.0, t.hover);
-        } else if is_match {
+            t.hover
+        } else {
+            t.dock
+        };
+        painter.rect_filled(band, 0.0, background);
+        if !color_rows && is_match && self.selected != Some(i) && !resp.hovered() {
             painter.rect_filled(band, 0.0, t.warning.gamma_multiply(0.10));
         }
         if is_match {
@@ -1110,7 +1194,7 @@ impl RepoTab {
             if stash.is_some() {
                 // A dashed box with the stash icon, as the toolbar's Stash button shows it.
                 let r = Rect::from_center_size(node, vec2(15.0, 15.0));
-                gp.rect_filled(r, CornerRadius::same(3), t.dock);
+                gp.rect_filled(r, CornerRadius::same(3), background);
                 let (l, tp, rt, b) = (r.left(), r.top(), r.right(), r.bottom());
                 gp.add(egui::Shape::dashed_line(
                     &[
@@ -1129,7 +1213,7 @@ impl RepoTab {
                     icons::paint(ui, r, "archive", 10.0, t.text_dim);
                 }
             } else if is_wip {
-                gp.circle_filled(node, 6.0, t.dock);
+                gp.circle_filled(node, 6.0, background);
                 gp.add(egui::Shape::dashed_line(
                     &circle_points(node, 6.0, 16),
                     Stroke::new(1.5, t.text_dim),
@@ -1141,7 +1225,7 @@ impl RepoTab {
             } else {
                 gp.circle_filled(node, 6.0, row_color);
                 if commit.hash == self.refs.head {
-                    gp.circle_filled(node, 2.5, t.dock);
+                    gp.circle_filled(node, 2.5, background);
                 }
             }
         }
@@ -1583,6 +1667,24 @@ fn edge(p: &egui::Painter, node: Pos2, end: Pos2, color: Color32, width: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_tints_are_distinct_and_respond_to_hover_in_each_theme() {
+        for kind in crate::theme::ThemeKind::ALL {
+            let t = Tokens::for_kind(kind);
+            let colors: std::collections::HashSet<_> = (0..ROW_TINTS.len())
+                .map(|i| row_background(t, i, false, false))
+                .collect();
+            assert_eq!(colors.len(), ROW_TINTS.len());
+            for i in 0..ROW_TINTS.len() {
+                assert_ne!(
+                    row_background(t, i, false, false),
+                    row_background(t, i, true, false)
+                );
+                assert_eq!(row_background(t, i, false, true), t.row_selected);
+            }
+        }
+    }
 
     fn refs_with_origin() -> Refs {
         Refs {
