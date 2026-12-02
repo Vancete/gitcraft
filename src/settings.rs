@@ -50,6 +50,8 @@ pub struct Settings {
     /// An absolute date column (tips show a relative date either way).
     pub show_date: bool,
     pub show_hash: bool,
+    /// Tint successive commit rows with different colours.
+    pub color_commit_rows: bool,
     /// Diffs side by side rather than unified.
     pub diff_split: bool,
     /// Diffs show the whole file, not just the lines around the changes.
@@ -89,6 +91,7 @@ impl Default for Settings {
             show_author: true,
             show_date: false,
             show_hash: false,
+            color_commit_rows: false,
             diff_split: false,
             diff_whole_file: false,
             files_as_tree: false,
@@ -169,6 +172,9 @@ impl Settings {
                 ui.checkbox(&mut self.show_date, "Date");
                 ui.checkbox(&mut self.show_hash, "Hash");
             });
+            ui.end_row();
+            ui.label("Commit rows");
+            ui.checkbox(&mut self.color_commit_rows, "Colour row backgrounds");
             ui.end_row();
             ui.label("Avatars");
             ui.checkbox(&mut self.avatars, "Load from GitHub, GitLab or Gravatar")
@@ -544,4 +550,22 @@ fn card_frame(ui: &Ui, rect: egui::Rect, resp: &egui::Response, chosen: bool, fi
     };
     ui.painter()
         .rect(rect, t.radius, fill, stroke, egui::StrokeKind::Inside);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_row_colouring_defaults_off_and_is_saved() {
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.color_commit_rows);
+        settings.color_commit_rows = true;
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&saved)
+                .unwrap()
+                .color_commit_rows
+        );
+    }
 }
