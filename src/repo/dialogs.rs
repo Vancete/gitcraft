@@ -433,12 +433,15 @@ impl RepoTab {
                         if ui
                             .add(egui::Button::new("Browse…").min_size(egui::vec2(80.0, 28.0)))
                             .clicked()
-                            && let Some(dir) = rfd::FileDialog::new()
-                                .set_title("Worktree folder")
-                                .pick_folder()
                         {
-                            *path = dir.display().to_string();
-                            *path_edited = true;
+                            match crate::desktop_integration::pick_folder("Worktree folder", crate::settings::Settings::get(ctx).wsl_integration) {
+                                Ok(Some(dir)) => {
+                                    *path = dir.display().to_string();
+                                    *path_edited = true;
+                                }
+                                Ok(None) => {},
+                                Err(e) => self.status = Some((e, true)),
+                            }
                         }
                     });
                     ui.add_space(12.0);

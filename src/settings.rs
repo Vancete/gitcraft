@@ -66,6 +66,8 @@ pub struct Settings {
     pub notifications: bool,
     /// Ask GitHub every 12 hours whether a newer release exists.
     pub check_updates: bool,
+    /// Use Linux desktop helpers directly when running under WSL.
+    pub wsl_integration: bool,
     /// The theme code is coloured with in diffs and blame.
     pub theme: CodeTheme,
     /// VS Code colour themes imported into the settings.
@@ -97,6 +99,7 @@ impl Default for Settings {
             editor: "code".to_owned(),
             notifications: true,
             check_updates: true,
+            wsl_integration: false,
             theme: CodeTheme::default(),
             imported_themes: Vec::new(),
             profiles: Vec::new(),
@@ -198,6 +201,13 @@ impl Settings {
             ui.label("Updates");
             ui.checkbox(&mut self.check_updates, "Check GitHub for a new version every 12 hours");
             ui.end_row();
+            #[cfg(target_os = "linux")]
+            {
+                ui.label("WSL");
+                ui.checkbox(&mut self.wsl_integration, "Use Linux desktop integration in WSL")
+                    .on_hover_text("Open links with xdg-open and choose folders with zenity. Both must be installed in Linux.");
+                ui.end_row();
+            }
         });
 
         section(ui, "THEMES");
@@ -544,4 +554,22 @@ fn card_frame(ui: &Ui, rect: egui::Rect, resp: &egui::Response, chosen: bool, fi
     };
     ui.painter()
         .rect(rect, t.radius, fill, stroke, egui::StrokeKind::Inside);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn wsl_integration_is_opt_in_and_persisted() -> Result<(), serde_json::Error> {
+        let old_settings: Settings = serde_json::from_str("{}")?;
+        assert!(!old_settings.wsl_integration);
+        let enabled = Settings {
+            wsl_integration: true,
+            ..old_settings
+        };
+        let restored: Settings = serde_json::from_str(&serde_json::to_string(&enabled)?)?;
+        assert!(restored.wsl_integration);
+        Ok(())
+    }
 }

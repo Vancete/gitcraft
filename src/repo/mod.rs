@@ -2207,7 +2207,11 @@ impl RepoTab {
                 });
             }
             Action::OpenUrl(url) => {
-                let _ = open::that_detached(url);
+                let result =
+                    crate::desktop_integration::open_url(&url, Settings::get(ctx).wsl_integration);
+                if let Err(e) = result {
+                    self.status = Some((format!("Could not open URL: {e}"), true));
+                }
             }
             Action::OpenPath(rel) => {
                 let _ = open::that_detached(self.path.join(rel));
