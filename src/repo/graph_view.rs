@@ -36,7 +36,7 @@ const HANDLE_GAP: f32 = 5.0;
 const AVATAR_D: f32 = 20.0;
 /// Laid over every other row: black at a low opacity, so it darkens whatever the theme's
 /// background is by the same small step.
-const ZEBRA_SHADE: Color32 = Color32::from_black_alpha(14);
+const ZEBRA_SHADE: Color32 = Color32::from_black_alpha(20); // 8 %
 
 /// Keeps the widths after a drag of `bar` from the preferred `prefs` in the settings.
 /// Only what changed: hidden columns keep their width. The graph keeps its fit to the lanes
