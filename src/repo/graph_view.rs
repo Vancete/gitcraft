@@ -34,6 +34,9 @@ const HANDLE_WIDTH: f32 = 2.0;
 /// How far a handle sits left of the column it resizes.
 const HANDLE_GAP: f32 = 5.0;
 const AVATAR_D: f32 = 20.0;
+/// Laid over every other row: black at a low opacity, so it darkens whatever the theme's
+/// background is by the same small step.
+const ZEBRA_SHADE: Color32 = Color32::from_black_alpha(14);
 
 /// Keeps the widths after a drag of `bar` from the preferred `prefs` in the settings.
 /// Only what changed: hidden columns keep their width. The graph keeps its fit to the lanes
@@ -944,12 +947,7 @@ impl RepoTab {
         let band = rect.shrink2(vec2(0.0, ROW_GAP / 2.0));
         // Every other row a shade darker, to follow a row across (a setting).
         if zebra && i % 2 == 1 {
-            let shade = if t.dark() {
-                Color32::from_black_alpha(36)
-            } else {
-                Color32::from_black_alpha(10)
-            };
-            painter.rect_filled(band, 0.0, shade);
+            painter.rect_filled(band, 0.0, ZEBRA_SHADE);
         }
 
         if self.selected == Some(i) {
