@@ -59,6 +59,10 @@ pub struct Settings {
     pub diff_whole_file: bool,
     /// A commit's files in a tree of their folders rather than a list of paths.
     pub files_as_tree: bool,
+    /// The Uncommitted changes row stays on top while the history scrolls.
+    pub pin_changes: bool,
+    /// Every other row of the graph a shade darker.
+    pub zebra_rows: bool,
     /// Background fetch interval in minutes; 0 turns it off.
     pub auto_fetch_minutes: u32,
     /// Load avatars: GitHub / GitLab accounts on repositories hosted there, Gravatar otherwise.
@@ -97,6 +101,8 @@ impl Default for Settings {
             diff_split: false,
             diff_whole_file: false,
             files_as_tree: false,
+            pin_changes: true,
+            zebra_rows: true,
             auto_fetch_minutes: 10,
             avatars: true,
             editor: "code".to_owned(),
@@ -174,6 +180,12 @@ impl Settings {
                 ui.checkbox(&mut self.show_when, "When");
                 ui.checkbox(&mut self.show_date, "Date");
                 ui.checkbox(&mut self.show_hash, "Hash");
+            });
+            ui.end_row();
+            ui.label("Graph");
+            ui.vertical(|ui| {
+                ui.checkbox(&mut self.pin_changes, "Keep Uncommitted changes on top while scrolling");
+                ui.checkbox(&mut self.zebra_rows, "Shade every other row");
             });
             ui.end_row();
             ui.label("Avatars");

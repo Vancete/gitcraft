@@ -244,13 +244,31 @@ impl RepoTab {
         }
         self.column_handles(ui, header, &prefs, &cols, &settings);
 
+        // The changes row stays above the scrolling history, unless turned off.
+        let pinned = settings.pin_changes && self.is_wip(0);
+        let first = usize::from(pinned);
+        // `show_rows` sizes rows as ROW_PITCH + item spacing, so the spacing must be zero here.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let idle = self.busy_op.is_none();
+        let now = git::now();
+        let zebra = settings.zebra_rows;
+        if pinned {
+            self.graph_row(ui, 0, cols, lanes, now, zebra, idle, acts);
+            // A line under it: the history scrolls beneath.
+            let y = ui.cursor().top();
+            ui.painter()
+                .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, t.separator));
+        }
+
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("graph_scroll")
             .auto_shrink(false);
         let offset_id = ui.id().with("graph_offset");
-        if let Some(row) = self.scroll_to.take() {
+        if let Some(row) = self.scroll_to.take()
+            && row >= first
+        {
             let view_h = ui.available_height();
-            let top = row as f32 * ROW_PITCH;
+            let top = (row - first) as f32 * ROW_PITCH;
             // Only scroll if the row is outside the visible part.
             let offset = ui.data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0);
             if top < offset || top + ROW_PITCH > offset + view_h {
@@ -258,17 +276,13 @@ impl RepoTab {
             }
         }
 
-        // `show_rows` sizes rows as ROW_PITCH + item spacing, so the spacing must be zero here.
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let idle = self.busy_op.is_none();
-        let now = git::now();
-        let total = self.commits.len() + usize::from(self.has_more);
+        let total = self.commits.len() + usize::from(self.has_more) - first;
         let out = scroll.show_rows(ui, ROW_PITCH, total, |ui, range| {
             // Near the end: fetch the next page of history.
-            if range.end + 40 >= self.commits.len() && self.has_more && !self.loading_more {
+            if range.end + first + 40 >= self.commits.len() && self.has_more && !self.loading_more {
                 acts.push(Action::LoadMore);
             }
-            for i in range {
+            for i in range.start + first..range.end + first {
                 if i >= self.commits.len() {
                     let (rect, _) = ui
                         .allocate_exact_size(vec2(ui.available_width(), ROW_PITCH), Sense::hover());
@@ -281,51 +295,67 @@ impl RepoTab {
                     );
                     continue;
                 }
-                let resp = self.commit_row(ui, i, cols, lanes, now, acts);
-                if resp.clicked() {
-                    // Ctrl+click: compare the selected commit with this one.
-                    let compare = ui
-                        .input(|inp| inp.modifiers.command)
-                        .then(|| self.compare_rows(self.selected?, i))
-                        .flatten();
-                    acts.push(compare.unwrap_or(Action::Select(i)));
-                }
-                let Some(commit) = self.commits.get(i) else {
-                    continue;
-                };
-                if commit.hash == WIP_HASH {
-                    egui::Popup::context_menu(&resp)
-                        .style(crate::theme::menu_style)
-                        .show(|ui| {
-                            if ui
-                                .add_enabled(idle, egui::Button::new("Stage all changes"))
-                                .clicked()
-                            {
-                                acts.push(Action::Ops {
-                                    label: "Stage all".into(),
-                                    ops: ops(&[&["add", "-A"]]),
-                                    refresh: Refresh::Status,
-                                });
-                            }
-                            if ui
-                                .add_enabled(idle, egui::Button::new("Stash changes…"))
-                                .clicked()
-                            {
-                                acts.push(Action::Dialog(Dialog::stash()));
-                            }
-                        });
-                    continue;
-                }
-                if let Some(stash) = self.stash_at(i).and_then(|s| self.stashes.get(s)) {
-                    egui::Popup::context_menu(&resp)
-                        .style(crate::theme::menu_style)
-                        .show(|ui| super::sidebar::stash_menu_items(ui, acts, &stash.name, idle));
-                    continue;
-                }
-                self.commit_menu(&resp, i, idle, acts);
+                self.graph_row(ui, i, cols, lanes, now, zebra, idle, acts);
             }
         });
         ui.data_mut(|d| d.insert_temp(offset_id, out.state.offset.y));
+    }
+
+    /// Row `i` of the graph: drawn, clicked (Ctrl+click compares) and its menu.
+    #[allow(clippy::too_many_arguments)]
+    fn graph_row(
+        &self,
+        ui: &mut Ui,
+        i: usize,
+        cols: Cols,
+        lanes: usize,
+        now: i64,
+        zebra: bool,
+        idle: bool,
+        acts: &mut Vec<Action>,
+    ) {
+        let resp = self.commit_row(ui, i, cols, lanes, now, zebra, acts);
+        if resp.clicked() {
+            // Ctrl+click: compare the selected commit with this one.
+            let compare = ui
+                .input(|inp| inp.modifiers.command)
+                .then(|| self.compare_rows(self.selected?, i))
+                .flatten();
+            acts.push(compare.unwrap_or(Action::Select(i)));
+        }
+        let Some(commit) = self.commits.get(i) else {
+            return;
+        };
+        if commit.hash == WIP_HASH {
+            egui::Popup::context_menu(&resp)
+                .style(crate::theme::menu_style)
+                .show(|ui| {
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Stage all changes"))
+                        .clicked()
+                    {
+                        acts.push(Action::Ops {
+                            label: "Stage all".into(),
+                            ops: ops(&[&["add", "-A"]]),
+                            refresh: Refresh::Status,
+                        });
+                    }
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Stash changes…"))
+                        .clicked()
+                    {
+                        acts.push(Action::Dialog(Dialog::stash()));
+                    }
+                });
+            return;
+        }
+        if let Some(stash) = self.stash_at(i).and_then(|s| self.stashes.get(s)) {
+            egui::Popup::context_menu(&resp)
+                .style(crate::theme::menu_style)
+                .show(|ui| super::sidebar::stash_menu_items(ui, acts, &stash.name, idle));
+            return;
+        }
+        self.commit_menu(&resp, i, idle, acts);
     }
 
     /// Compares two rows of the graph, the older one first; the changes row stands for the
@@ -889,6 +919,7 @@ impl RepoTab {
             });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_row(
         &self,
         ui: &mut Ui,
@@ -896,6 +927,7 @@ impl RepoTab {
         cols: Cols,
         lanes: usize,
         now: i64,
+        zebra: bool,
         acts: &mut Vec<Action>,
     ) -> Response {
         let t = Tokens::get(ui.ctx());
@@ -910,6 +942,15 @@ impl RepoTab {
         let is_match = self.search.matches.contains(&commit.hash);
         // The row's own band, without the gap.
         let band = rect.shrink2(vec2(0.0, ROW_GAP / 2.0));
+        // Every other row a shade darker, to follow a row across (a setting).
+        if zebra && i % 2 == 1 {
+            let shade = if t.dark() {
+                Color32::from_black_alpha(36)
+            } else {
+                Color32::from_black_alpha(10)
+            };
+            painter.rect_filled(band, 0.0, shade);
+        }
 
         if self.selected == Some(i) {
             painter.rect_filled(band, 0.0, t.row_selected);
