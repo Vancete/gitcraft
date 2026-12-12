@@ -31,6 +31,7 @@ const FEATURES: &[(&str, &[&str])] = &[
             "Every branch with its pill on its latest commit: solid for the checked-out one, a laptop when it is local, a cloud when a remote has it.",
             "Double-click a pill to check that branch out; hover +N to see every branch of the commit, and right-click any of them.",
             "A pill too narrow for its name shows it whole while the pointer is on it.",
+            "The Uncommitted changes row stays on top while the history scrolls, and every other row is a shade darker (both can be turned off in Settings).",
             "Drag the bars between the column headers to resize the columns; double-click the graph's bar to fit it to its lanes again.",
             "Double-click a branch's pill further on than the branch (its remote, say) to move the branch there: your uncommitted changes are stashed and brought back on top. When the two have diverged, the toolbar offers to rebase, merge or reset instead.",
             "Hover a branch in the left pane for its eye: hide it from the graph, or right-click it and Solo to draw only that one. The headers count the branches shown; the toolbar shows them all again.",

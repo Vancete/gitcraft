@@ -18,6 +18,9 @@ so your config, credentials and hooks apply as usual.
 - Browser-like tabs, one per repository (Ctrl+T, Ctrl+W, middle-click; Ctrl+Shift+T reopens the
   one closed last). Open tabs, recents, theme and settings are remembered.
 - Changes made elsewhere (editor, terminal) show up by themselves: the folder is watched.
+- On GNOME (Wayland) the window buttons sit in the tab strip, on the side GNOME's
+  `button-layout` puts them (GNOME Tweaks › Window Titlebars); the strip moves the window.
+  `GITCRAFT_SYSTEM_TITLEBAR=1` keeps the plain title bar instead.
 
 **Graph**
 
@@ -43,7 +46,8 @@ so your config, credentials and hooks apply as usual.
   click. Kept per repository.
 - Stashes in the graph, above the commit they were made on, marked with their icon.
 - Each commit's summary, followed by the rest of its message, faded and cut to fit.
-- An _Uncommitted changes_ row on top while the working tree is dirty.
+- An _Uncommitted changes_ row on top while the working tree is dirty, kept in view while the
+  history scrolls. Every other row a shade darker. Both can be turned off (Settings).
 - Search (Ctrl+F) through messages, authors and hashes of all history, or switch to _Code_ to
   find the commits that added or removed a piece of text in a file (`git log -S`); Enter /
   Shift+Enter jump between results, loading older history when needed.

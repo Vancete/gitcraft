@@ -34,6 +34,9 @@ const HANDLE_WIDTH: f32 = 2.0;
 /// How far a handle sits left of the column it resizes.
 const HANDLE_GAP: f32 = 5.0;
 const AVATAR_D: f32 = 20.0;
+/// Laid over every other row: black at a low opacity, so it darkens whatever the theme's
+/// background is by the same small step.
+const ZEBRA_SHADE: Color32 = Color32::from_black_alpha(20); // 8 %
 
 /// Keeps the widths after a drag of `bar` from the preferred `prefs` in the settings.
 /// Only what changed: hidden columns keep their width. The graph keeps its fit to the lanes
@@ -46,6 +49,7 @@ fn save_drag(next: &mut Settings, bar: Bar, prefs: &Cols, widths: &Cols) {
         (Bar::Graph, &mut next.graph_width),
         (Bar::Hash, &mut next.hash_width),
         (Bar::Author, &mut next.author_width),
+        (Bar::When, &mut next.when_width),
         (Bar::Date, &mut next.date_width),
     ] {
         if col == Bar::Graph && bar != Bar::Graph {
@@ -83,9 +87,10 @@ impl RepoTab {
             (Bar::Hash, right - cols.trailing(), cols.hash > 0.0),
             (
                 Bar::Author,
-                right - cols.author - cols.date,
+                right - cols.author - cols.when - cols.date,
                 cols.author > 0.0,
             ),
+            (Bar::When, right - cols.when - cols.date, cols.when > 0.0),
             (Bar::Date, right - cols.date, cols.date > 0.0),
         ];
         for (bar, x, shown) in borders {
@@ -186,6 +191,7 @@ impl RepoTab {
             },
             hash: shown_if(settings.show_hash, settings.hash_width),
             author: shown_if(settings.show_author, settings.author_width),
+            when: shown_if(settings.show_when, settings.when_width),
             date: shown_if(settings.show_date, settings.date_width),
             push: settings.column_push,
         };
@@ -212,7 +218,10 @@ impl RepoTab {
                 labels.push((right - cols.trailing(), "COMMIT"));
             }
             if cols.author > 0.0 {
-                labels.push((right - cols.author - cols.date, "AUTHOR"));
+                labels.push((right - cols.author - cols.when - cols.date, "AUTHOR"));
+            }
+            if cols.when > 0.0 {
+                labels.push((right - cols.when - cols.date, "WHEN"));
             }
             if cols.date > 0.0 {
                 labels.push((right - cols.date, "DATE"));
@@ -238,13 +247,31 @@ impl RepoTab {
         }
         self.column_handles(ui, header, &prefs, &cols, &settings);
 
+        // The changes row stays above the scrolling history, unless turned off.
+        let pinned = settings.pin_changes && self.is_wip(0);
+        let first = usize::from(pinned);
+        // `show_rows` sizes rows as ROW_PITCH + item spacing, so the spacing must be zero here.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let idle = self.busy_op.is_none();
+        let now = git::now();
+        let zebra = settings.zebra_rows;
+        if pinned {
+            self.graph_row(ui, 0, cols, lanes, now, zebra, idle, acts);
+            // A line under it: the history scrolls beneath.
+            let y = ui.cursor().top();
+            ui.painter()
+                .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, t.separator));
+        }
+
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("graph_scroll")
             .auto_shrink(false);
         let offset_id = ui.id().with("graph_offset");
-        if let Some(row) = self.scroll_to.take() {
+        if let Some(row) = self.scroll_to.take()
+            && row >= first
+        {
             let view_h = ui.available_height();
-            let top = row as f32 * ROW_PITCH;
+            let top = (row - first) as f32 * ROW_PITCH;
             // Only scroll if the row is outside the visible part.
             let offset = ui.data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0);
             if top < offset || top + ROW_PITCH > offset + view_h {
@@ -252,17 +279,13 @@ impl RepoTab {
             }
         }
 
-        // `show_rows` sizes rows as ROW_PITCH + item spacing, so the spacing must be zero here.
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let idle = self.busy_op.is_none();
-        let now = git::now();
-        let total = self.commits.len() + usize::from(self.has_more);
+        let total = self.commits.len() + usize::from(self.has_more) - first;
         let out = scroll.show_rows(ui, ROW_PITCH, total, |ui, range| {
             // Near the end: fetch the next page of history.
-            if range.end + 40 >= self.commits.len() && self.has_more && !self.loading_more {
+            if range.end + first + 40 >= self.commits.len() && self.has_more && !self.loading_more {
                 acts.push(Action::LoadMore);
             }
-            for i in range {
+            for i in range.start + first..range.end + first {
                 if i >= self.commits.len() {
                     let (rect, _) = ui
                         .allocate_exact_size(vec2(ui.available_width(), ROW_PITCH), Sense::hover());
@@ -275,51 +298,67 @@ impl RepoTab {
                     );
                     continue;
                 }
-                let resp = self.commit_row(ui, i, cols, lanes, now, acts);
-                if resp.clicked() {
-                    // Ctrl+click: compare the selected commit with this one.
-                    let compare = ui
-                        .input(|inp| inp.modifiers.command)
-                        .then(|| self.compare_rows(self.selected?, i))
-                        .flatten();
-                    acts.push(compare.unwrap_or(Action::Select(i)));
-                }
-                let Some(commit) = self.commits.get(i) else {
-                    continue;
-                };
-                if commit.hash == WIP_HASH {
-                    egui::Popup::context_menu(&resp)
-                        .style(crate::theme::menu_style)
-                        .show(|ui| {
-                            if ui
-                                .add_enabled(idle, egui::Button::new("Stage all changes"))
-                                .clicked()
-                            {
-                                acts.push(Action::Ops {
-                                    label: "Stage all".into(),
-                                    ops: ops(&[&["add", "-A"]]),
-                                    refresh: Refresh::Status,
-                                });
-                            }
-                            if ui
-                                .add_enabled(idle, egui::Button::new("Stash changes…"))
-                                .clicked()
-                            {
-                                acts.push(Action::Dialog(Dialog::stash()));
-                            }
-                        });
-                    continue;
-                }
-                if let Some(stash) = self.stash_at(i).and_then(|s| self.stashes.get(s)) {
-                    egui::Popup::context_menu(&resp)
-                        .style(crate::theme::menu_style)
-                        .show(|ui| super::sidebar::stash_menu_items(ui, acts, &stash.name, idle));
-                    continue;
-                }
-                self.commit_menu(&resp, i, idle, acts);
+                self.graph_row(ui, i, cols, lanes, now, zebra, idle, acts);
             }
         });
         ui.data_mut(|d| d.insert_temp(offset_id, out.state.offset.y));
+    }
+
+    /// Row `i` of the graph: drawn, clicked (Ctrl+click compares) and its menu.
+    #[allow(clippy::too_many_arguments)]
+    fn graph_row(
+        &self,
+        ui: &mut Ui,
+        i: usize,
+        cols: Cols,
+        lanes: usize,
+        now: i64,
+        zebra: bool,
+        idle: bool,
+        acts: &mut Vec<Action>,
+    ) {
+        let resp = self.commit_row(ui, i, cols, lanes, now, zebra, acts);
+        if resp.clicked() {
+            // Ctrl+click: compare the selected commit with this one.
+            let compare = ui
+                .input(|inp| inp.modifiers.command)
+                .then(|| self.compare_rows(self.selected?, i))
+                .flatten();
+            acts.push(compare.unwrap_or(Action::Select(i)));
+        }
+        let Some(commit) = self.commits.get(i) else {
+            return;
+        };
+        if commit.hash == WIP_HASH {
+            egui::Popup::context_menu(&resp)
+                .style(crate::theme::menu_style)
+                .show(|ui| {
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Stage all changes"))
+                        .clicked()
+                    {
+                        acts.push(Action::Ops {
+                            label: "Stage all".into(),
+                            ops: ops(&[&["add", "-A"]]),
+                            refresh: Refresh::Status,
+                        });
+                    }
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Stash changes…"))
+                        .clicked()
+                    {
+                        acts.push(Action::Dialog(Dialog::stash()));
+                    }
+                });
+            return;
+        }
+        if let Some(stash) = self.stash_at(i).and_then(|s| self.stashes.get(s)) {
+            egui::Popup::context_menu(&resp)
+                .style(crate::theme::menu_style)
+                .show(|ui| super::sidebar::stash_menu_items(ui, acts, &stash.name, idle));
+            return;
+        }
+        self.commit_menu(&resp, i, idle, acts);
     }
 
     /// Compares two rows of the graph, the older one first; the changes row stands for the
@@ -883,6 +922,7 @@ impl RepoTab {
             });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_row(
         &self,
         ui: &mut Ui,
@@ -890,6 +930,7 @@ impl RepoTab {
         cols: Cols,
         lanes: usize,
         now: i64,
+        zebra: bool,
         acts: &mut Vec<Action>,
     ) -> Response {
         let t = Tokens::get(ui.ctx());
@@ -904,6 +945,10 @@ impl RepoTab {
         let is_match = self.search.matches.contains(&commit.hash);
         // The row's own band, without the gap.
         let band = rect.shrink2(vec2(0.0, ROW_GAP / 2.0));
+        // Every other row a shade darker, to follow a row across (a setting).
+        if zebra && i % 2 == 1 {
+            painter.rect_filled(band, 0.0, ZEBRA_SHADE);
+        }
 
         if self.selected == Some(i) {
             painter.rect_filled(band, 0.0, t.row_selected);
@@ -950,18 +995,15 @@ impl RepoTab {
         let node_x = self.graph.rows.get(i).map(|r| x(r.col));
 
         // Branch and tag pills, left of the graph, joined to the commit's dot, with the tip's
-        // author and how long ago it was made.
+        // author.
         let badges = self.shown_badges(badges(&commit.refs, &self.refs));
         let mut resp = resp;
         if let (Some(first), Some(node_x)) = (badges.first(), node_x) {
             let refs_clip = Rect::from_min_max(rect.min, pos2(gx - 4.0, bottom));
             let rp = painter.with_clip_rect(refs_clip);
-            let when = git::relative_time(commit.time, now);
-            let when_galley = rp.layout_no_wrap(when, theme::medium(10.5), t.text_dim);
-            let when_w = when_galley.size().x + 12.0;
             let more = badges.len() - 1;
             let more_w = if more > 0 { 28.0 } else { 0.0 };
-            let max_w = cols.refs - 10.0 - AVATAR_D - 8.0 - more_w - when_w - 14.0;
+            let max_w = cols.refs - 10.0 - AVATAR_D - 8.0 - more_w - 14.0;
             let has_pr =
                 first.kind == BadgeKind::Branch && self.prs.iter().any(|p| p.branch == first.label);
             let pill = ref_pill(
@@ -1037,31 +1079,15 @@ impl RepoTab {
                 more_rect = Some(r);
             }
             let avatar = pos2(end + 5.0 + AVATAR_D / 2.0, mid);
-            let when_rect = Rect::from_min_size(
-                pos2(avatar.x + AVATAR_D / 2.0 + 5.0, mid - 9.0),
-                vec2(when_w, 18.0),
-            );
             // Connector to the dot, drawn first so the lanes cross over it.
             painter.line_segment(
                 [
-                    pos2(when_rect.right(), mid),
+                    pos2(avatar.x + AVATAR_D / 2.0, mid),
                     pos2(node_x.min(gx + cols.graph), mid),
                 ],
                 Stroke::new(1.5, row_color.gamma_multiply(0.8)),
             );
             widgets::avatar(ui, avatar, AVATAR_D / 2.0, &commit.author, &commit.email);
-            rp.rect_filled(when_rect, CornerRadius::same(9), t.field);
-            rp.rect_stroke(
-                when_rect,
-                CornerRadius::same(9),
-                Stroke::new(1.0, row_color.gamma_multiply(0.6)),
-                egui::StrokeKind::Inside,
-            );
-            rp.galley(
-                pos2(when_rect.left() + 6.0, mid - when_galley.size().y / 2.0),
-                when_galley,
-                t.text_dim,
-            );
             let stack_open = more_rect.is_some_and(|more| {
                 let at = pos2(rect.left() + 2.0, mid - 16.0);
                 self.ref_stack(ui, &badges, i, more, at, cols, row_color, acts)
@@ -1231,13 +1257,29 @@ impl RepoTab {
         }
         if cols.author > 0.0 {
             let author_clip = Rect::from_min_max(
-                pos2(rect.right() - cols.author - cols.date, rect.top()),
-                pos2(rect.right() - cols.date - 8.0, rect.bottom()),
+                pos2(
+                    rect.right() - cols.author - cols.when - cols.date,
+                    rect.top(),
+                ),
+                pos2(rect.right() - cols.when - cols.date - 8.0, rect.bottom()),
             );
             painter.with_clip_rect(author_clip).text(
                 pos2(author_clip.left(), mid),
                 Align2::LEFT_CENTER,
                 &commit.author,
+                small.clone(),
+                t.text_dim,
+            );
+        }
+        if cols.when > 0.0 {
+            let when_clip = Rect::from_min_max(
+                pos2(rect.right() - cols.when - cols.date, rect.top()),
+                pos2(rect.right() - cols.date - 8.0, rect.bottom()),
+            );
+            painter.with_clip_rect(when_clip).text(
+                pos2(when_clip.left(), mid),
+                Align2::LEFT_CENTER,
+                git::relative_time(commit.time, now),
                 small.clone(),
                 t.text_dim,
             );
@@ -1616,6 +1658,7 @@ mod tests {
             graph: 100.0,
             hash: 0.0,
             author: 150.0,
+            when: 0.0,
             date: 0.0,
             push: 0.0,
         };
