@@ -273,6 +273,27 @@ mod tests {
     }
 
     #[test]
+    fn web_urls() {
+        let r = |name: &str, url: &str| Remote {
+            name: name.into(),
+            url: url.into(),
+        };
+        assert_eq!(
+            web_url(&[r("origin", "git@github.com:owner/repo.git")]),
+            Some("https://github.com/owner/repo".to_owned())
+        );
+        assert_eq!(
+            web_url(&[
+                r("up", "https://github.com/x/y"),
+                r("origin", "https://github.com/a/b.git")
+            ]),
+            Some("https://github.com/a/b".to_owned())
+        );
+        assert_eq!(web_url(&[r("origin", "/srv/git/repo.git")]), None);
+        assert_eq!(web_url(&[]), None);
+    }
+
+    #[test]
     fn github_avatars_by_email() {
         let json = r#"[
             {"commit": {"author": {"email": "Ann@x.org"}, "committer": {"email": "noreply@github.com"}},
