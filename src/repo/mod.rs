@@ -2626,6 +2626,17 @@ impl RepoTab {
             {
                 acts.push(Action::Dialog(Dialog::stash()));
             }
+            let github_url = (self.forge == Some(Forge::GitHub))
+                .then(|| forge::web_url(&self.remotes))
+                .flatten();
+            if icons::tool_button(ui, "globe", "GitHub", github_url.is_some())
+                .on_hover_text("Open the repository on GitHub")
+                .on_disabled_hover_text("No GitHub remote")
+                .clicked()
+                && let Some(url) = github_url
+            {
+                acts.push(Action::OpenUrl(url));
+            }
             let terminal = icons::tool_button(ui, "square-terminal", "Terminal", true)
                 .on_hover_text("Terminal in the repository folder");
             if self.terminal_open {

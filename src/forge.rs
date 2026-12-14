@@ -196,6 +196,16 @@ pub fn location(url: &str) -> Option<(String, String)> {
     (!host.is_empty() && path.contains('/')).then(|| (host.to_lowercase(), path.to_owned()))
 }
 
+/// The repository's web page: `https://host/owner/repo` from `origin` (or the first remote).
+pub fn web_url(remotes: &[Remote]) -> Option<String> {
+    let remote = remotes
+        .iter()
+        .find(|r| r.name == "origin")
+        .or_else(|| remotes.first())?;
+    let (host, path) = location(&remote.url)?;
+    Some(format!("https://{host}/{path}"))
+}
+
 /// GitHub accounts' avatars by commit email, from the repository's latest commits (the API ties
 /// each commit to the account its email belongs to). Through `gh` when it's installed (private
 /// repositories, higher limits), else GitHub's public API.
