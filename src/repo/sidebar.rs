@@ -4,6 +4,7 @@
 use egui::{Align2, Rect, Response, Sense, Ui, pos2, vec2};
 
 use super::branch_filter::{Change, local_ref, remote_ref};
+use super::branch_tree::{self, Entry};
 use super::widgets;
 use super::{
     Action, Dialog, Refresh, RepoTab, Undo, compare_action, fast_forward_action, merge_action, ops,
@@ -11,6 +12,7 @@ use super::{
 };
 use crate::git::{self, Branch};
 use crate::icons;
+use crate::settings::Settings;
 use crate::theme::{self, Tokens};
 
 /// The pane's rows: a little taller than the file lists', 2 px more above and below.
@@ -62,8 +64,46 @@ impl RepoTab {
                     )));
                 }
                 if open {
-                    for b in local {
-                        self.local_branch_row(ui, acts, b, idle);
+                    let names: Vec<&str> = local.iter().map(|b| b.name.as_str()).collect();
+                    let folders = Settings::get(ui.ctx()).branch_folders;
+                    let current = self.refs.current.clone().unwrap_or_default();
+                    let mut closed: Option<usize> = None;
+                    for e in branch_tree::entries(&names, folders) {
+                        // Inside a closed folder: not drawn.
+                        if closed.is_some_and(|d| e.depth() > d) {
+                            continue;
+                        }
+                        closed = None;
+                        match e {
+                            Entry::Folder {
+                                path,
+                                name,
+                                depth,
+                                count,
+                            } => {
+                                let here = current.starts_with(&format!("{path}/"));
+                                let id =
+                                    ui.id().with(("branch-folder", &self.path, "local", &path));
+                                let shown = folder_row(
+                                    ui,
+                                    id,
+                                    &name,
+                                    34.0,
+                                    depth,
+                                    count,
+                                    here,
+                                    !filter.is_empty(),
+                                );
+                                if !shown {
+                                    closed = Some(depth);
+                                }
+                            }
+                            Entry::Branch { index, name, depth } => {
+                                if let Some(b) = local.get(index) {
+                                    self.local_branch_row(ui, acts, b, &name, depth, idle);
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -153,7 +193,16 @@ impl RepoTab {
             });
     }
 
-    fn local_branch_row(&self, ui: &mut Ui, acts: &mut Vec<Action>, b: &Branch, idle: bool) {
+    /// A local branch, `label` its name (its last part, in a folder) `depth` folders in.
+    fn local_branch_row(
+        &self,
+        ui: &mut Ui,
+        acts: &mut Vec<Action>,
+        b: &Branch,
+        label: &str,
+        depth: usize,
+        idle: bool,
+    ) {
         let (ahead, behind) = b.ahead_behind();
         // Checked out in another worktree: git won't check it out here too.
         let elsewhere = self
@@ -166,7 +215,8 @@ impl RepoTab {
         let eye = (!b.is_head).then(|| self.graph_filter.shows(&full));
         let (r, eye_clicked) = branch_row(
             ui,
-            &b.name,
+            label,
+            depth as f32 * TREE_INDENT,
             b.is_head,
             ahead,
             behind,
@@ -572,15 +622,59 @@ impl RepoTab {
             if !expanded {
                 continue;
             }
-            for b in branches {
-                let short = b
-                    .name
-                    .strip_prefix(&format!("{}/", remote.name))
-                    .unwrap_or(&b.name);
+            let prefix = format!("{}/", remote.name);
+            let names: Vec<&str> = branches
+                .iter()
+                .map(|b| b.name.strip_prefix(&prefix).unwrap_or(&b.name))
+                .collect();
+            let folders = Settings::get(ui.ctx()).branch_folders;
+            let mut closed: Option<usize> = None;
+            for e in branch_tree::entries(&names, folders) {
+                // Inside a closed folder: not drawn.
+                if closed.is_some_and(|d| e.depth() > d) {
+                    continue;
+                }
+                closed = None;
+                let (index, label, depth) = match e {
+                    Entry::Folder {
+                        path,
+                        name,
+                        depth,
+                        count,
+                    } => {
+                        let id = ui
+                            .id()
+                            .with(("branch-folder", &self.path, &remote.name, &path));
+                        let shown = folder_row(
+                            ui,
+                            id,
+                            &name,
+                            52.0,
+                            depth,
+                            count,
+                            false,
+                            !filter.is_empty(),
+                        );
+                        if !shown {
+                            closed = Some(depth);
+                        }
+                        continue;
+                    }
+                    Entry::Branch { index, name, depth } => (index, name, depth),
+                };
+                let Some(b) = branches.get(index) else {
+                    continue;
+                };
+                let short = names.get(index).copied().unwrap_or(&b.name);
                 let has_pr = self.prs.iter().any(|p| p.branch == short);
                 let full = remote_ref(&b.name);
-                let (r, eye_clicked) =
-                    branch_row_indented(ui, short, has_pr, self.graph_filter.shows(&full));
+                let (r, eye_clicked) = branch_row_indented(
+                    ui,
+                    &label,
+                    depth as f32 * TREE_INDENT,
+                    has_pr,
+                    self.graph_filter.shows(&full),
+                );
                 if eye_clicked {
                     acts.push(Action::BranchFilter(Change::Toggle(full.clone())));
                 }
@@ -1034,6 +1128,7 @@ impl RepoTab {
 fn branch_row(
     ui: &mut Ui,
     name: &str,
+    indent: f32,
     is_head: bool,
     ahead: u32,
     behind: u32,
@@ -1057,7 +1152,7 @@ fn branch_row(
         None => (rect.right() - 8.0, false),
     };
     let shown = eye.unwrap_or(true);
-    let icon_rect = Rect::from_center_size(pos2(rect.left() + 34.0, y), vec2(16.0, 16.0));
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + 34.0 + indent, y), vec2(16.0, 16.0));
     if is_head {
         icons::paint(ui, icon_rect, "check", 14.0, t.accent);
     } else {
@@ -1110,7 +1205,7 @@ fn branch_row(
             pos2(right, rect.bottom()),
         ))
         .text(
-            pos2(rect.left() + 48.0, y),
+            pos2(rect.left() + 48.0 + indent, y),
             Align2::LEFT_CENTER,
             name,
             font,
@@ -1142,7 +1237,13 @@ fn eye_button(ui: &mut Ui, row: &Response, rect: Rect, shown: bool) -> (f32, boo
 }
 
 /// A remote's branch, one level in under its remote, with its eye (see [`eye_button`]).
-fn branch_row_indented(ui: &mut Ui, name: &str, has_pr: bool, shown: bool) -> (Response, bool) {
+fn branch_row_indented(
+    ui: &mut Ui,
+    name: &str,
+    indent: f32,
+    has_pr: bool,
+    shown: bool,
+) -> (Response, bool) {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     if resp.hovered() {
@@ -1152,7 +1253,7 @@ fn branch_row_indented(ui: &mut Ui, name: &str, has_pr: bool, shown: bool) -> (R
     let (mut right, eye_clicked) = eye_button(ui, &resp, rect, shown);
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.left() + 52.0, y), vec2(16.0, 16.0)),
+        Rect::from_center_size(pos2(rect.left() + 52.0 + indent, y), vec2(16.0, 16.0)),
         "git-branch",
         13.0,
         t.text_faint,
@@ -1163,13 +1264,80 @@ fn branch_row_indented(ui: &mut Ui, name: &str, has_pr: bool, shown: bool) -> (R
         right = ir.left() - 6.0;
     }
     ui.painter_at(rect.with_max_x(right)).text(
-        pos2(rect.left() + 66.0, y),
+        pos2(rect.left() + 66.0 + indent, y),
         Align2::LEFT_CENTER,
         name,
         egui::FontId::proportional(12.5),
         if shown { t.text } else { t.text_faint },
     );
     (resp, eye_clicked)
+}
+
+/// How much further in each level of branch folders is.
+const TREE_INDENT: f32 = 14.0;
+
+/// A folder of branches: chevron, folder, name, how many branches it holds. `icon_x` is where
+/// a branch row's icon sits at the top level, `depth` how many folders in. Starts closed, open
+/// when it holds the checked-out branch (`here`); always open while the list is filtered.
+/// Remembered per folder. Returns whether it is open.
+#[allow(clippy::too_many_arguments)]
+fn folder_row(
+    ui: &mut Ui,
+    id: egui::Id,
+    name: &str,
+    icon_x: f32,
+    depth: usize,
+    count: usize,
+    here: bool,
+    filtering: bool,
+) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let mut open = ui.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(here);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 0.0, t.hover);
+    }
+    if resp.clicked() && !filtering {
+        open = !open;
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    let open = open || filtering;
+    let y = rect.center().y;
+    let x = rect.left() + icon_x + depth as f32 * TREE_INDENT;
+    icons::paint(
+        ui,
+        Rect::from_center_size(pos2(x - 14.0, y), vec2(12.0, 12.0)),
+        if open {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        },
+        11.0,
+        t.text_faint,
+    );
+    icons::paint(
+        ui,
+        Rect::from_center_size(pos2(x, y), vec2(16.0, 16.0)),
+        if open { "folder-open" } else { "folder" },
+        13.0,
+        t.text_dim,
+    );
+    let p = ui.painter_at(rect);
+    let n = p.text(
+        pos2(rect.right() - 10.0, y),
+        Align2::RIGHT_CENTER,
+        count.to_string(),
+        theme::medium(11.0),
+        t.text_faint,
+    );
+    p.with_clip_rect(rect.with_max_x(n.left() - 6.0)).text(
+        pos2(x + 14.0, y),
+        Align2::LEFT_CENTER,
+        name,
+        egui::FontId::proportional(12.5),
+        t.text_dim,
+    );
+    open
 }
 
 /// An icon, a name and optional faint text after it.

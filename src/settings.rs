@@ -63,6 +63,8 @@ pub struct Settings {
     pub pin_changes: bool,
     /// Every other row of the graph a shade darker.
     pub zebra_rows: bool,
+    /// Branches in the left pane grouped into folders by the `/` in their names.
+    pub branch_folders: bool,
     /// Background fetch interval in minutes; 0 turns it off.
     pub auto_fetch_minutes: u32,
     /// Load avatars: GitHub / GitLab accounts on repositories hosted there, Gravatar otherwise.
@@ -103,6 +105,7 @@ impl Default for Settings {
             files_as_tree: false,
             pin_changes: true,
             zebra_rows: true,
+            branch_folders: true,
             auto_fetch_minutes: 10,
             avatars: true,
             editor: "code".to_owned(),
@@ -187,6 +190,9 @@ impl Settings {
                 ui.checkbox(&mut self.pin_changes, "Keep Uncommitted changes on top while scrolling");
                 ui.checkbox(&mut self.zebra_rows, "Shade every other row");
             });
+            ui.end_row();
+            ui.label("Branches");
+            ui.checkbox(&mut self.branch_folders, "Group them into folders by the / in their names");
             ui.end_row();
             ui.label("Avatars");
             ui.checkbox(&mut self.avatars, "Load from GitHub, GitLab or Gravatar")

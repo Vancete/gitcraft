@@ -39,6 +39,7 @@ const SOURCES: &[(&str, &str)] = icons![
     "eye-off",
     "file-diff",
     "flask-conical",
+    "folder",
     "folder-git-2",
     "folder-open",
     "folder-plus",

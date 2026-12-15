@@ -2,6 +2,7 @@
 //! (branches on the left, commit graph or diff in the middle, commit detail / changes on the right).
 
 mod branch_filter;
+mod branch_tree;
 pub(crate) mod columns;
 mod conflict;
 mod detail;

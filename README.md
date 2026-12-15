@@ -68,6 +68,10 @@ so your config, credentials and hooks apply as usual.
 
 **Branches, remotes, worktrees, stashes, tags** (left)
 
+- Branches grouped into folders by the `/` in their names (`feature/login` inside `feature`,
+  at any depth), folders on top and the branches in no folder below; each folder shows how many
+  it holds and remembers whether it was left open. Filtering opens them all. A setting turns it
+  off.
 - Local branches with ahead/behind; right-click: check out (or in a new worktree), fast-forward,
   merge into / (interactively) rebase onto the current branch, push, create a pull request,
   rename, delete…
