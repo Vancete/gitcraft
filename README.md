@@ -141,7 +141,8 @@ so your config, credentials and hooks apply as usual.
   notifications, update check, code themes, background fetch, editor command, default shell and
   terminal font size, saved identities.
 - On macOS and Linux, ssh's questions (a password, a key's passphrase, trusting a new host) come
-  up in a dialog: gitcraft is ssh's `SSH_ASKPASS`.
+  up in a dialog: gitcraft is ssh's `SSH_ASKPASS`. The fetch in the background never asks: ssh
+  gets a no at once (it never waits in a terminal), and that fetch just fails.
 - Checks GitHub every 12 hours for a newer release and shows a pill to download it (can be turned
   off).
 - Toasts, and a desktop notification when a long operation ends while the window is in the

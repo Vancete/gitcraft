@@ -18,6 +18,8 @@ use std::time::Duration;
 
 /// Tells the helper where the window listens: `port token`.
 const ENV: &str = "GITCRAFT_ASKPASS";
+/// Tells the helper to answer no at once: the question is from work in the background.
+const DECLINE_ENV: &str = "GITCRAFT_ASKPASS_DECLINE";
 /// How long a question waits for its answer before ssh is told no.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -75,6 +77,23 @@ pub fn apply(cmd: &mut Command) {
         cmd.env("DISPLAY", ":0");
     }
     cmd.env(ENV, format!("{} {}", server.port, server.token));
+}
+
+/// For work in the background (the periodic fetch), on every system: ssh still asks gitcraft
+/// rather than the terminal gitcraft may have been started from (where it would wait for an
+/// answer forever, holding up every other operation), and gitcraft says no at once, showing
+/// nothing. The fetch then just fails; a fetch the user starts asks in the window.
+pub fn decline(cmd: &mut Command) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    cmd.env("SSH_ASKPASS", exe);
+    cmd.env("SSH_ASKPASS_REQUIRE", "force");
+    if !cfg!(windows) && std::env::var_os("DISPLAY").is_none() {
+        cmd.env("DISPLAY", ":0");
+    }
+    cmd.env(DECLINE_ENV, "1");
+    cmd.env_remove(ENV);
 }
 
 /// Starts listening the first time it's needed.
@@ -136,6 +155,9 @@ fn serve(stream: TcpStream, token: &str) {
 /// When this process was started by ssh as `SSH_ASKPASS`: asks the window and returns the
 /// exit code (0 with the answer printed, 1 when cancelled). `None` for a normal start.
 pub fn run_if_asked() -> Option<i32> {
+    if std::env::var_os(DECLINE_ENV).is_some() {
+        return Some(1);
+    }
     let info = std::env::var(ENV).ok()?;
     let prompt = std::env::args().nth(1).unwrap_or_default();
     // git's own username / password prompts for HTTPS keep failing as before: gitcraft asks

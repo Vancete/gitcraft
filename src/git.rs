@@ -78,8 +78,8 @@ pub fn run_with(
     run_inner(dir, args, &[0], creds, true)
 }
 
-/// [`run_with`] for work in the background (the periodic fetch): ssh asks the user nothing and
-/// fails instead, as it can't be answered by someone who didn't start it.
+/// [`run_with`] for work in the background (the periodic fetch): ssh's questions (a passphrase, a
+/// new host) get a no at once, so it fails instead of waiting for an answer nobody will give.
 pub fn run_quiet_with(
     dir: Option<&Path>,
     args: &[&str],
@@ -115,6 +115,8 @@ fn run_inner(
     let mut cmd = git_cmd();
     if ask {
         crate::askpass::apply(&mut cmd);
+    } else {
+        crate::askpass::decline(&mut cmd);
     }
     if let Some(dir) = dir {
         cmd.arg("-C").arg(dir);
