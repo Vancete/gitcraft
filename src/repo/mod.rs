@@ -326,6 +326,13 @@ pub(crate) enum Action {
     CheckoutRemote(String),
     Dialog(Dialog),
     Commit,
+    FetchBranch { remote: String, branch: String },
+    PullBranchInto {
+        remote: String,
+        branch: String,
+        local: String,
+    },
+    PullBranch { remote: String, branch: String },
     Fetch,
     Pull,
     Push,
@@ -1240,6 +1247,46 @@ impl RepoTab {
     /// it with the uncommitted changes stashed around. Branches that have diverged get the
     /// choice of rebasing, merging or resetting in the toolbar instead. Undoing goes back and
     /// puts the branch where it was.
+    fn pull_into_branch(
+        &mut self,
+        remote: &str,
+        source: &str,
+        local: &str,
+        ctx: &egui::Context,
+    ) {
+        let Some(was) = self
+            .refs
+            .local
+            .iter()
+            .find(|b| b.name == local)
+            .map(|b| b.target.clone())
+        else {
+            return;
+        };
+        let mut run = Vec::new();
+        if self.refs.current.as_deref() != Some(local) {
+            run.push(vec!["checkout".to_owned(), local.to_owned()]);
+        }
+        run.push(vec![
+            "pull".to_owned(),
+            "--ff-only".to_owned(),
+            "--autostash".to_owned(),
+            remote.to_owned(),
+            source.to_owned(),
+        ]);
+        let undo = if self.refs.current.as_deref() == Some(local) {
+            Undo::HeadMove { mode: "--keep" }
+        } else {
+            self.back_to_previous(local, &was, run.clone())
+        };
+        self.run_undoable_autostash(
+            &format!("Pull {remote}/{source} into {local}"),
+            run,
+            undo,
+            ctx,
+        );
+    }
+
     fn move_branch(&mut self, branch: &str, target: &str, ctx: &egui::Context) {
         let Some(was) = self
             .refs
@@ -2123,6 +2170,16 @@ impl RepoTab {
             Action::CheckoutRemote(name) => self.checkout_remote(&name, ctx),
             Action::Dialog(dialog) => self.dialog = Some(dialog),
             Action::Commit => self.commit(ctx),
+            Action::FetchBranch { remote, branch } => {
+                self.last_fetch = Instant::now();
+                self.run_ops(
+                    &format!("Fetch {remote}/{branch}"),
+                    ops(&[&["fetch", "--prune", &remote, &branch]]),
+                    Refresh::All,
+                    plain,
+                    ctx,
+                )
+            }
             Action::Fetch => {
                 self.last_fetch = Instant::now();
                 self.run_ops(
@@ -2133,6 +2190,18 @@ impl RepoTab {
                     ctx,
                 )
             }
+            Action::PullBranchInto {
+                remote,
+                branch,
+                local,
+            } => self.pull_into_branch(&remote, &branch, &local, ctx),
+            Action::PullBranch { remote, branch } => self.run_undoable(
+                &format!("Pull {remote}/{branch}"),
+                ops(&[&["pull", "--ff-only", "--autostash", &remote, &branch]]),
+                Refresh::All,
+                Undo::HeadMove { mode: "--keep" },
+                ctx,
+            ),
             Action::Pull => self.run_undoable(
                 "Pull",
                 ops(&[&["pull", "--ff-only", "--autostash"]]),
@@ -2580,12 +2649,29 @@ impl RepoTab {
                 "Fetch all remotes (git fetch --all --prune)\nLast fetched {} ago",
                 short_duration(self.last_fetch.elapsed())
             );
-            if icons::tool_button(ui, "cloud-download", "Fetch", idle && has_remote)
-                .on_hover_text(fetched)
-                .clicked()
-            {
-                acts.push(Action::Fetch);
-            }
+            let fetch = icons::tool_button(ui, "cloud-download", "Fetch", idle && has_remote)
+                .on_hover_text(fetched);
+            egui::Popup::menu(&fetch)
+                .style(crate::theme::menu_style)
+                .show(|ui| {
+                    if ui.button("All remotes").clicked() {
+                        acts.push(Action::Fetch);
+                    }
+                    for (remote, branches) in &self.refs.remotes {
+                        ui.menu_button(remote, |ui| {
+                            for branch in branches {
+                                if let Some(name) = branch.name.strip_prefix(&format!("{remote}/"))
+                                    && ui.button(name).clicked()
+                                {
+                                    acts.push(Action::FetchBranch {
+                                        remote: remote.clone(),
+                                        branch: name.to_owned(),
+                                    });
+                                }
+                            }
+                        });
+                    }
+                });
             let (ahead, behind) = self
                 .refs
                 .current
@@ -2593,18 +2679,50 @@ impl RepoTab {
                 .and_then(|c| self.refs.local.iter().find(|b| &b.name == c))
                 .map(|b| b.ahead_behind())
                 .unwrap_or((0, 0));
-            if icons::tool_button_count(
+            let pull = icons::tool_button_count(
                 ui,
                 "arrow-down-to-line",
                 "Pull",
                 behind,
                 idle && has_remote,
             )
-            .on_hover_text("Fast-forward the current branch (git pull --ff-only)")
-            .clicked()
-            {
-                acts.push(Action::Pull);
-            }
+            .on_hover_text("Pull into the current branch (choose a remote branch)");
+            egui::Popup::menu(&pull)
+                .style(crate::theme::menu_style)
+                .show(|ui| {
+                    if self.refs.current.is_some() && ui.button("Current upstream").clicked() {
+                        acts.push(Action::Pull);
+                    }
+                    for (remote, branches) in &self.refs.remotes {
+                        ui.menu_button(remote, |ui| {
+                            for branch in branches {
+                                let Some(name) = branch.name.strip_prefix(&format!("{remote}/"))
+                                else {
+                                    continue;
+                                };
+                                ui.menu_button(name, |ui| {
+                                    if self.refs.current.is_some()
+                                        && ui.button("Pull into current branch").clicked()
+                                    {
+                                        acts.push(Action::PullBranch {
+                                            remote: remote.clone(),
+                                            branch: name.to_owned(),
+                                        });
+                                    }
+                                    for local in &self.refs.local {
+                                        if ui.button(format!("Pull into {}", local.name)).clicked() {
+                                            acts.push(Action::PullBranchInto {
+                                                remote: remote.clone(),
+                                                branch: name.to_owned(),
+                                                local: local.name.clone(),
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
             if icons::tool_button_count(ui, "arrow-up-from-line", "Push", ahead, idle && has_remote)
                 .on_hover_text("Push the current branch (publishes it if it has no upstream yet)")
                 .clicked()

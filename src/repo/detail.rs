@@ -558,7 +558,7 @@ impl RepoTab {
 
                 let head = self.refs.head.clone();
                 if !self.work.conflicted.is_empty() {
-                    list_header(ui, "CONFLICTED", self.work.conflicted.len(), None);
+                    let _ = list_header(ui, "CONFLICTED", self.work.conflicted.len(), None, None);
                     for f in &self.work.conflicted {
                         // No double-click here: marking a file resolved should be meant.
                         match self.work_row(
@@ -579,13 +579,18 @@ impl RepoTab {
                 }
 
                 let unstaged = &self.work.unstaged;
-                if list_header(
+                let (stage_all, discard_all) = list_header(
                     ui,
                     "UNSTAGED",
                     unstaged.len(),
                     (!unstaged.is_empty() && idle).then_some("Stage all"),
-                ) {
+                    (!unstaged.is_empty() && idle).then_some("Discard all…"),
+                );
+                if stage_all {
                     acts.push(stage_action("Stage all", vec![vec!["add", "-A"]]));
+                }
+                if discard_all {
+                    acts.push(Action::Dialog(discard_all_dialog(unstaged)));
                 }
                 for f in unstaged {
                     match self.work_row(
@@ -613,7 +618,10 @@ impl RepoTab {
                     "STAGED",
                     staged.len(),
                     (!staged.is_empty() && idle).then_some("Unstage all"),
-                ) {
+                    None,
+                )
+                .0
+                {
                     let all: Vec<&str> = if head.is_empty() {
                         vec!["rm", "--cached", "-r", "-q", "--", "."]
                     } else {
@@ -846,6 +854,45 @@ fn discard_dialog(f: &StatusFile) -> Dialog {
     }
 }
 
+fn discard_all_dialog(files: &[StatusFile]) -> Dialog {
+    let mut commands = Vec::new();
+    let tracked: Vec<_> = files
+        .iter()
+        .filter(|f| f.area != Area::Untracked)
+        .map(|f| f.path.clone())
+        .collect();
+    let untracked: Vec<_> = files
+        .iter()
+        .filter(|f| f.area == Area::Untracked)
+        .map(|f| f.path.clone())
+        .collect();
+    if !tracked.is_empty() {
+        commands.push(
+            std::iter::once("restore".to_owned())
+                .chain(std::iter::once("--".to_owned()))
+                .chain(tracked)
+                .collect(),
+        );
+    }
+    if !untracked.is_empty() {
+        commands.push(
+            ["clean", "-f", "-q", "--"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(untracked)
+                .collect(),
+        );
+    }
+    Dialog::confirm(
+        "Discard all unstaged changes",
+        format!("Discard changes to {} file(s), including untracked files? This can't be undone.", files.len()),
+        "Discard all",
+        commands,
+        None,
+    )
+    .refresh(Refresh::Status)
+}
+
 /// How much further in each level of a file tree is.
 const TREE_INDENT: f32 = 14.0;
 
@@ -953,8 +1000,14 @@ fn files_header(ui: &mut Ui, files: &[ChangedFile], note: Option<&str>) {
     }
 }
 
-/// A list title with a count and an optional text button on the right. Returns the click.
-fn list_header(ui: &mut Ui, title: &str, count: usize, button: Option<&str>) -> bool {
+/// A list title with up to two optional text buttons. Returns which one was clicked.
+fn list_header(
+    ui: &mut Ui,
+    title: &str,
+    count: usize,
+    button: Option<&str>,
+    second_button: Option<&str>,
+) -> (bool, bool) {
     let t = Tokens::get(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
     let p = ui.painter();
@@ -974,22 +1027,32 @@ fn list_header(ui: &mut Ui, title: &str, count: usize, button: Option<&str>) -> 
         theme::medium(11.0),
         t.text_faint,
     );
-    let Some(label) = button else { return false };
-    let galley = p.layout_no_wrap(label.to_owned(), theme::medium(11.5), t.accent);
-    let b = egui::Rect::from_center_size(
-        pos2(rect.right() - 12.0 - galley.size().x / 2.0 - 6.0, y),
-        vec2(galley.size().x + 12.0, 22.0),
-    );
-    let resp = ui.interact(b, ui.id().with(("list_btn", title)), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(b, t.radius_sm, t.hover);
+    let mut clicked = (false, false);
+    for (index, label) in [button, second_button].into_iter().enumerate() {
+        let Some(label) = label else { continue };
+        let galley = p.layout_no_wrap(label.to_owned(), theme::medium(11.5), t.accent);
+        let b = egui::Rect::from_center_size(
+            pos2(rect.right() - 12.0 - galley.size().x / 2.0 - 6.0 - index as f32 * 95.0, y),
+            vec2(galley.size().x + 12.0, 22.0),
+        );
+        let resp = ui.interact(b, ui.id().with(("list_btn", title, index)), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(b, t.radius_sm, t.hover);
+        }
+        ui.painter().galley(
+            pos2(b.left() + 6.0, y - galley.size().y / 2.0),
+            galley,
+            t.accent,
+        );
+        if resp.clicked() {
+            if index == 0 {
+                clicked.0 = true;
+            } else {
+                clicked.1 = true;
+            }
+        }
     }
-    ui.painter().galley(
-        pos2(b.left() + 6.0, y - galley.size().y / 2.0),
-        galley,
-        t.accent,
-    );
-    resp.clicked()
+    clicked
 }
 
 fn empty_hint(ui: &mut Ui, text: &str) {
