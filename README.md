@@ -75,7 +75,9 @@ so your config, credentials and hooks apply as usual.
 - Local branches with ahead/behind; right-click: check out (or in a new worktree), fast-forward,
   merge into / (interactively) rebase onto the current branch, push, create a pull request,
   rename, delete…
-- Remotes: add, edit (name and URL), fetch one, remove; their branches below each.
+- Remotes: add, edit (name and URL), fetch one, remove; their branches below each. With the
+  GitHub CLI (`gh`) installed, adding one can create the repository on GitHub: in your account or
+  an organization, private or public, pushing the checked-out branch to it.
 - Worktrees: add (existing or new branch), open in a tab, open a terminal there, lock, remove,
   prune.
 - Stashes: stash (with a message, untracked files included), see what a stash holds, apply, pop,
@@ -185,7 +187,7 @@ cargo test
 
 Linux needs the usual eframe system packages (e.g. `libxkbcommon-dev`, `libgtk-3-dev` for the
 file dialogs, `libdbus-1-dev` for notifications). Pull requests need the GitHub CLI (`gh`) or
-GitLab CLI (`glab`), logged in.
+GitLab CLI (`glab`), logged in; creating repositories on GitHub needs `gh`.
 
 ### Looking at the UI headlessly
 
@@ -207,7 +209,7 @@ was made this way, on a demo repository.
 | ------------------------ | ---------------------------------------------------------------------------------- |
 | `src/git.rs`             | `git` CLI wrapper and output parsing (refs, log, status, stashes, remotes, search) |
 | `src/graph.rs`           | lane layout for the commit graph                                                   |
-| `src/forge.rs`           | pull / merge requests through `gh` and `glab`                                      |
+| `src/forge.rs`           | pull / merge requests through `gh` and `glab`, new GitHub repositories             |
 | `src/avatars.rs`         | avatars from GitHub, GitLab or Gravatar, cached on disk                            |
 | `src/update.rs`          | new-release check                                                                  |
 | `src/desktop_entry.rs`   | applications menu entry for the AppImage                                           |

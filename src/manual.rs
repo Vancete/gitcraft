@@ -67,6 +67,7 @@ const FEATURES: &[(&str, &[&str])] = &[
         &[
             "Left pane: local branches with ahead / behind counts, remotes, worktrees, stashes, pull requests and tags.",
             "Branches are grouped into folders by the / in their names (feature/login goes in feature), folders on top; the one with the checked-out branch starts open. A setting turns it off.",
+            "The + by Remotes adds one by its URL or, with the GitHub CLI (gh) installed, creates the repository on GitHub and pushes the checked-out branch to it.",
             "Conflicts open in a three-pane editor with Ours, Theirs and Both for each conflict.",
             "Right-click a file for its history and blame.",
             "A terminal panel with tabs, in the repository's folder.",

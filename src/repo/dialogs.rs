@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use egui::{Key, RichText};
 
 use super::widgets;
-use super::{Action, Refresh, RepoTab, Undo};
+use super::{Action, GitHubCli, Refresh, RepoTab, Undo};
+use crate::forge;
+use crate::git::Remote;
 use crate::theme::{self, Tokens};
 
 pub enum Dialog {
@@ -67,6 +69,9 @@ pub enum Dialog {
         original: Option<(String, String)>,
         name: String,
         url: String,
+        /// Adding, with `gh` installed: the repository to create on GitHub, when chosen over
+        /// one that exists.
+        new_repo: Box<NewRepo>,
         focus: bool,
     },
     /// Username and password / token for an HTTPS remote that asked for them.
@@ -87,6 +92,28 @@ pub enum Dialog {
         draft: bool,
         focus: bool,
     },
+}
+
+/// A repository to create on GitHub.
+#[derive(Clone, Default)]
+pub struct NewRepo {
+    chosen: bool,
+    owner: String,
+    name: String,
+    pub description: String,
+    pub public: bool,
+    /// The checked-out branch, when it has commits to push.
+    pub branch: Option<String>,
+    pub push: bool,
+    /// Why it couldn't be created, the last time.
+    pub error: Option<String>,
+}
+
+impl NewRepo {
+    /// `owner/name`.
+    pub fn path(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
 }
 
 impl Dialog {
@@ -164,12 +191,39 @@ impl Dialog {
         }
     }
 
-    pub fn remote(original: Option<(String, String)>) -> Self {
-        let (name, url) = original.clone().unwrap_or_default();
+    /// `folder` names the repository to create on GitHub, `branch` is what to push to it.
+    pub fn add_remote(folder: &str, branch: Option<String>) -> Self {
         Dialog::Remote {
-            original,
-            name,
-            url,
+            original: None,
+            name: String::new(),
+            url: String::new(),
+            new_repo: Box::new(NewRepo {
+                name: forge::repo_name(folder),
+                push: branch.is_some(),
+                branch,
+                ..NewRepo::default()
+            }),
+            focus: true,
+        }
+    }
+
+    pub fn edit_remote(name: &str, url: &str) -> Self {
+        Dialog::Remote {
+            original: Some((name.to_owned(), url.to_owned())),
+            name: name.to_owned(),
+            url: url.to_owned(),
+            new_repo: Box::default(),
+            focus: true,
+        }
+    }
+
+    /// The dialog again as it was, `repo` holding why it couldn't be created.
+    pub fn retry_repo(remote: String, repo: NewRepo) -> Self {
+        Dialog::Remote {
+            original: None,
+            name: remote,
+            url: String::new(),
+            new_repo: Box::new(repo),
             focus: true,
         }
     }
@@ -267,6 +321,8 @@ impl RepoTab {
 
         let local = &self.refs.local;
         let worktrees = &self.worktrees;
+        let remotes = &self.remotes;
+        let github = &self.github;
         // What a new branch's undo checks out again.
         let previous = self
             .refs
@@ -561,17 +617,61 @@ impl RepoTab {
                         }
                     })
                 }
-                Dialog::Remote { original, name, url, focus } => {
+                Dialog::Remote { original: None, name, new_repo, focus, .. }
+                    if new_repo.chosen && github.installed =>
+                {
+                    title(ui, "Add remote", "Creates an empty repository on GitHub and adds it as a remote.", &t);
+                    remote_source(ui, new_repo, name, remotes);
+                    let ready = new_repo_fields(ui, new_repo, github, focus, &t);
+                    let taken = remotes.iter().any(|r| r.name == name.trim());
+                    if matches!(github.owners, Some(Ok(_))) {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Name of the remote").color(t.text_dim).small());
+                        field(ui, name, "origin", &mut false);
+                        if name.contains(' ') {
+                            *name = name.replace(' ', "-");
+                        }
+                        if taken {
+                            ui.colored_label(t.danger, format!("There is already a remote called {}.", name.trim()));
+                        }
+                        if let Some(branch) = &new_repo.branch {
+                            ui.add_space(4.0);
+                            ui.checkbox(&mut new_repo.push, format!("Push {branch} to it"));
+                        }
+                    }
+                    // Just switched: the other fields are drawn next, their first takes the keyboard.
+                    if !new_repo.chosen {
+                        *focus = true;
+                    }
+                    ui.add_space(8.0);
+                    let valid = ready && !taken && !name.trim().is_empty();
+                    buttons(ui, "Create", valid, enter, || Action::CreateRepo {
+                        remote: name.trim().to_owned(),
+                        repo: NewRepo {
+                            description: new_repo.description.trim().to_owned(),
+                            error: None,
+                            ..NewRepo::clone(new_repo)
+                        },
+                    })
+                }
+                Dialog::Remote { original, name, url, new_repo, focus } => {
                     let heading = if original.is_some() { "Edit remote" } else { "Add remote" };
                     title(ui, heading, "A name (like origin or upstream) and the repository's URL.", &t);
+                    if original.is_none() && github.installed {
+                        remote_source(ui, new_repo, name, remotes);
+                    }
                     field(ui, name, "origin", focus);
                     ui.add_space(4.0);
                     ui.add(
                         egui::TextEdit::singleline(url)
+                            .id_salt("remote-url")
                             .hint_text("https://github.com/user/repo.git")
                             .desired_width(f32::INFINITY)
                             .margin(egui::Margin::symmetric(8, 6)),
                     );
+                    if new_repo.chosen {
+                        *focus = true;
+                    }
                     ui.add_space(8.0);
                     let valid = !name.trim().is_empty() && !url.trim().is_empty();
                     buttons(ui, if original.is_some() { "Save" } else { "Add" }, valid, enter, || {
@@ -753,6 +853,8 @@ fn title(ui: &mut egui::Ui, heading: &str, sub: &str, t: &Tokens) {
 fn field(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bool) -> egui::Response {
     let edit = ui.add(
         egui::TextEdit::singleline(text)
+            // Its own id: it keeps the keyboard when something appears above it.
+            .id_salt(hint)
             .hint_text(hint)
             .desired_width(f32::INFINITY)
             .margin(egui::Margin::symmetric(8, 6)),
@@ -762,6 +864,90 @@ fn field(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bool) -> 
         *focus = false;
     }
     edit
+}
+
+/// Whether the remote to add exists or is created on GitHub.
+fn remote_source(ui: &mut egui::Ui, repo: &mut NewRepo, remote: &mut String, remotes: &[Remote]) {
+    let mut chosen = false;
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut repo.chosen, false, "Existing repository");
+        chosen = ui
+            .radio_value(&mut repo.chosen, true, "New on GitHub")
+            .changed();
+    });
+    ui.add_space(6.0);
+    if chosen && remote.is_empty() {
+        let free = |name: &&str| !remotes.iter().any(|r| r.name == **name);
+        *remote = ["origin", "github"]
+            .into_iter()
+            .find(free)
+            .unwrap_or_default()
+            .to_owned();
+    }
+}
+
+/// What a new GitHub repository needs; returns whether it can be created.
+fn new_repo_fields(
+    ui: &mut egui::Ui,
+    repo: &mut NewRepo,
+    github: &GitHubCli,
+    focus: &mut bool,
+    t: &Tokens,
+) -> bool {
+    let owners = match &github.owners {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Asking gh for your account…").color(t.text_dim));
+            });
+            return false;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(t.danger, e);
+            return false;
+        }
+        Some(Ok(owners)) => owners,
+    };
+    // The account's own, until another is picked (or when gh changed accounts).
+    if !owners.contains(&repo.owner) {
+        repo.owner = owners.first().cloned().unwrap_or_default();
+    }
+    if let Some(error) = &repo.error {
+        ui.colored_label(t.danger, error);
+        ui.add_space(6.0);
+    }
+    ui.horizontal(|ui| {
+        // As tall as the field beside it.
+        ui.spacing_mut().interact_size.y = 27.0;
+        egui::ComboBox::from_id_salt("repo-owner")
+            .width(130.0)
+            .truncate()
+            .selected_text(repo.owner.as_str())
+            .show_ui(ui, |ui| {
+                for owner in owners {
+                    ui.selectable_value(&mut repo.owner, owner.clone(), owner);
+                }
+            });
+        ui.label(RichText::new("/").color(t.text_dim));
+        if field(ui, &mut repo.name, "repository", focus).changed() {
+            repo.name = forge::repo_name(&repo.name);
+        }
+    });
+    ui.add_space(4.0);
+    field(
+        ui,
+        &mut repo.description,
+        "Description (optional)",
+        &mut false,
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut repo.public, false, "Private")
+            .on_hover_text("Only you and who you choose can see it");
+        ui.radio_value(&mut repo.public, true, "Public")
+            .on_hover_text("Anyone can see it");
+    });
+    !repo.owner.is_empty() && !repo.name.is_empty()
 }
 
 /// The primary button (also Enter, when `enter`) and Cancel.

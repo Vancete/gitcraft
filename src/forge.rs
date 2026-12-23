@@ -1,5 +1,5 @@
-//! Pull requests through the forges' own command-line tools: `gh` for GitHub, `glab` for
-//! GitLab. They hold the user's login, so gitcraft never stores a token.
+//! Pull requests and new repositories through the forges' own command-line tools: `gh` for
+//! GitHub, `glab` for GitLab. They hold the user's login, so gitcraft never stores a token.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -176,6 +176,104 @@ pub fn create(
     tool(forge, repo, &args).map(|out| out.trim().to_owned())
 }
 
+/// Whether `gh` is installed: without it, creating repositories isn't offered.
+pub fn gh_installed(repo: &Path) -> bool {
+    tool(Forge::GitHub, repo, &["--version"]).is_ok()
+}
+
+/// Who a new GitHub repository can belong to: the account `gh` is signed in to, then its
+/// organizations.
+pub fn github_owners(repo: &Path) -> Result<Vec<String>, String> {
+    let gh = |args: &[&str]| tool(Forge::GitHub, repo, args);
+    let mut owners = lines(&gh(&["api", "user", "--jq", ".login"]).map_err(|e| {
+        if e.contains("gh auth login") {
+            "gh isn't signed in to GitHub. Run “gh auth login” in a terminal, then open this again."
+                .to_owned()
+        } else {
+            e
+        }
+    })?);
+    // A token that may not read them still creates repositories for the account.
+    if let Ok(orgs) = gh(&["api", "user/orgs?per_page=100", "--jq", ".[].login"]) {
+        owners.extend(lines(&orgs));
+    }
+    Ok(owners)
+}
+
+fn lines(out: &str) -> Vec<String> {
+    out.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Creates an empty GitHub repository (`path`: `owner/name`) and returns the URL to add as a
+/// remote, over the protocol `gh` is set to use for git.
+pub fn create_repo(
+    repo: &Path,
+    path: &str,
+    description: &str,
+    public: bool,
+) -> Result<String, String> {
+    let visibility = if public { "--public" } else { "--private" };
+    let mut args = vec!["repo", "create", path, visibility];
+    if !description.is_empty() {
+        args.extend(["--description", description]);
+    }
+    let out = tool(Forge::GitHub, repo, &args)?;
+    let (host, path) = out
+        .split_whitespace()
+        .rfind(|w| w.starts_with("https://"))
+        .and_then(location)
+        .ok_or_else(|| format!("{path} was created, but gh didn't say where: {out}"))?;
+    let protocol = tool(
+        Forge::GitHub,
+        repo,
+        &["config", "get", "git_protocol", "--host", &host],
+    );
+    let ssh = protocol.is_ok_and(|p| p.trim() == "ssh");
+    Ok(remote_url(&host, &path, ssh))
+}
+
+fn remote_url(host: &str, path: &str, ssh: bool) -> String {
+    if ssh {
+        format!("git@{host}:{path}.git")
+    } else {
+        format!("https://{host}/{path}.git")
+    }
+}
+
+/// Arguments that make one git command sign in to `url`'s host as `gh` does, whatever
+/// credential helper is set: the first push to a repository `gh` has just created. None for ssh.
+pub fn gh_credentials(url: &str) -> Vec<String> {
+    match location(url) {
+        Some((host, _)) if url.starts_with("https://") => {
+            let key = format!("credential.https://{host}.helper");
+            // The empty one drops the helpers configured before it.
+            vec![
+                "-c".to_owned(),
+                format!("{key}="),
+                "-c".to_owned(),
+                format!("{key}=!gh auth git-credential"),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `text` as a GitHub repository name: a dash for everything else than ASCII letters, digits,
+/// `.`, `-` and `_`, as GitHub itself does.
+pub fn repo_name(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => c,
+            _ => '-',
+        })
+        .take(100)
+        .collect()
+}
+
 /// The web host and `owner/repo` path of a remote URL: `https://host/owner/repo.git`,
 /// `git@host:owner/repo.git` or `ssh://git@host[:port]/owner/repo`.
 pub fn location(url: &str) -> Option<(String, String)> {
@@ -260,6 +358,30 @@ mod tests {
             Some(("gitlab.example.org".to_owned(), "group/sub/proj".to_owned()))
         );
         assert_eq!(location("/srv/git/repo.git"), None);
+    }
+
+    #[test]
+    fn new_repositories_are_added_over_ghs_protocol() {
+        let https = remote_url("github.com", "owner/repo", false);
+        assert_eq!(https, "https://github.com/owner/repo.git");
+        let ssh = remote_url("github.com", "owner/repo", true);
+        assert_eq!(ssh, "git@github.com:owner/repo.git");
+        assert_eq!(
+            gh_credentials(&https),
+            [
+                "-c",
+                "credential.https://github.com.helper=",
+                "-c",
+                "credential.https://github.com.helper=!gh auth git-credential",
+            ]
+        );
+        assert!(gh_credentials(&ssh).is_empty());
+    }
+
+    #[test]
+    fn repository_names_as_github_takes_them() {
+        assert_eq!(repo_name("My app_2.0"), "My-app_2.0");
+        assert_eq!(repo_name("año/nuevo"), "a-o-nuevo");
     }
 
     #[test]

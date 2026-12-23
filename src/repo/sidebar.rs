@@ -529,7 +529,13 @@ impl RepoTab {
             Some(("plus", "Add a remote…")),
         );
         if add && idle {
-            acts.push(Action::Dialog(Dialog::remote(None)));
+            // Only a branch with commits can be pushed to a new repository.
+            let branch = self
+                .refs
+                .current
+                .clone()
+                .filter(|_| !self.refs.head.is_empty());
+            acts.push(Action::Dialog(Dialog::add_remote(&self.name, branch)));
         }
         if !open {
             return;
@@ -600,7 +606,7 @@ impl RepoTab {
                     });
                 }
                 if ui.add_enabled(idle, egui::Button::new("Edit…")).clicked() {
-                    acts.push(Action::Dialog(Dialog::remote(Some((remote.name.clone(), remote.url.clone())))));
+                    acts.push(Action::Dialog(Dialog::edit_remote(&remote.name, &remote.url)));
                 }
                 if ui.button("Copy URL").clicked() {
                     ui.ctx().copy_text(remote.url.clone());

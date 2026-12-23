@@ -35,6 +35,7 @@ use crate::theme::Tokens;
 pub(crate) use branch_filter::BranchFilter;
 
 pub use dialogs::Dialog;
+use dialogs::NewRepo;
 pub use widgets::primary_button;
 
 /// Hash of the pseudo-commit that stands for uncommitted changes at the top of the graph.
@@ -63,6 +64,14 @@ enum Msg {
     /// A comparison's files, for the request numbered so.
     Compare(u64, Result<CompareData, String>),
     Prs(Result<Vec<PullRequest>, String>),
+    GhInstalled(bool),
+    GithubOwners(Result<Vec<String>, String>),
+    /// A repository created on GitHub and added as `remote`: its URL.
+    RepoCreated {
+        remote: String,
+        repo: NewRepo,
+        result: Result<String, String>,
+    },
     /// The commits to replay for a quick edit of `hash`.
     QuickEditCommits {
         hash: String,
@@ -119,6 +128,14 @@ pub(crate) struct UndoEntry {
     label: String,
     undo: Vec<Vec<String>>,
     redo: Vec<Vec<String>>,
+}
+
+/// What `gh` can do here, asked each time the dialog to add a remote opens.
+#[derive(Default)]
+struct GitHubCli {
+    installed: bool,
+    /// Who a new repository can belong to; `None` until `gh` answers.
+    owners: Option<Result<Vec<String>, String>>,
 }
 
 /// An operation as `run_ops_ex` got it, kept to retry it with credentials.
@@ -353,6 +370,11 @@ pub(crate) enum Action {
         body: String,
         draft: bool,
     },
+    /// Creates a repository on GitHub and adds it as `remote`.
+    CreateRepo {
+        remote: String,
+        repo: NewRepo,
+    },
     OpenUrl(String),
     /// Open a path (relative to the repository) with the system's default app.
     OpenPath(PathBuf),
@@ -445,6 +467,7 @@ pub struct RepoTab {
     prs: Vec<PullRequest>,
     pr_error: Option<String>,
     prs_loaded: Option<Instant>,
+    github: GitHubCli,
 
     selected: Option<usize>,
     /// A stash shown in the detail pane instead of a graph row.
@@ -551,6 +574,7 @@ impl RepoTab {
             prs: Vec::new(),
             pr_error: None,
             prs_loaded: None,
+            github: GitHubCli::default(),
             selected: None,
             stash_view: None,
             scroll_to: None,
@@ -1557,6 +1581,93 @@ impl RepoTab {
         }
     }
 
+    /// Asks whether `gh` is installed, for the dialog to add a remote; then who a new
+    /// repository can belong to (see `Msg::GhInstalled`).
+    fn ask_github(&mut self, ctx: &egui::Context) {
+        let path = self.path.clone();
+        spawn(&self.tx, ctx, move || {
+            Msg::GhInstalled(forge::gh_installed(&path))
+        });
+    }
+
+    /// Creates `repo` on GitHub and adds it as `remote`; `Msg::RepoCreated` pushes to it.
+    fn create_repo(&mut self, remote: String, repo: NewRepo, ctx: &egui::Context) {
+        if self.busy_op.is_some() {
+            return;
+        }
+        self.status = None;
+        self.busy_op = Some(format!("Create {}", repo.path()));
+        self.op_started = Some(Instant::now());
+        let path = self.path.clone();
+        spawn(&self.tx, ctx, move || {
+            let result = (|| {
+                // A name git won't take is found out before there is a repository.
+                git::run(
+                    Some(&path),
+                    &["check-ref-format", &format!("refs/remotes/{remote}/x")],
+                )
+                .map_err(|_| format!("“{remote}” isn't a valid name for a remote"))?;
+                let url = forge::create_repo(&path, &repo.path(), &repo.description, repo.public)?;
+                git::run(Some(&path), &["remote", "add", &remote, &url])
+                    .map_err(|e| format!("{url} was created, but not added as a remote: {e}"))?;
+                Ok(url)
+            })();
+            Msg::RepoCreated {
+                remote,
+                repo,
+                result,
+            }
+        });
+    }
+
+    fn repo_created(
+        &mut self,
+        remote: String,
+        mut repo: NewRepo,
+        result: Result<String, String>,
+        ctx: &egui::Context,
+    ) {
+        self.busy_op = None;
+        self.op_started = None;
+        let label = format!("Create {}", repo.path());
+        let url = match result {
+            Ok(url) => url,
+            Err(e) => {
+                self.status = Some((format!("{label} failed: {e}"), true));
+                // Back to the dialog as it was, to try another name.
+                if self.dialog.is_none() {
+                    repo.error = Some(e);
+                    self.dialog = Some(Dialog::retry_repo(remote, repo));
+                }
+                self.reload(ctx);
+                return;
+            }
+        };
+        self.status = Some((format!("{label}: done"), false));
+        self.remotes.push(Remote {
+            name: remote.clone(),
+            url: url.clone(),
+        });
+        let Some(branch) = repo.branch.filter(|_| repo.push) else {
+            self.reload(ctx);
+            return;
+        };
+        let push = ops(&[&["push", "-u", &remote, &branch]]);
+        let mut as_gh = forge::gh_credentials(&url);
+        as_gh.extend(push.iter().flatten().cloned());
+        self.run_ops(
+            &format!("Push {branch} to {remote}"),
+            vec![as_gh],
+            Refresh::All,
+            OpKind::Normal(Undo::None, String::new()),
+            ctx,
+        );
+        // Should that login be refused, the push after signing in is with what was typed.
+        if let Some(op) = &mut self.last_op {
+            op.ops = push;
+        }
+    }
+
     fn commit(&mut self, ctx: &egui::Context) {
         let summary = self.commit_summary.trim();
         if summary.is_empty() {
@@ -1966,6 +2077,21 @@ impl RepoTab {
                 }
                 Err(e) => self.pr_error = Some(e),
             },
+            Msg::GhInstalled(installed) => {
+                self.github.installed = installed;
+                if installed {
+                    let path = self.path.clone();
+                    spawn(&self.tx, ctx, move || {
+                        Msg::GithubOwners(forge::github_owners(&path))
+                    });
+                }
+            }
+            Msg::GithubOwners(owners) => self.github.owners = Some(owners),
+            Msg::RepoCreated {
+                remote,
+                repo,
+                result,
+            } => self.repo_created(remote, repo, result, ctx),
             Msg::OpDone {
                 label,
                 result,
@@ -2122,7 +2248,12 @@ impl RepoTab {
                 self.reload(ctx);
             }
             Action::CheckoutRemote(name) => self.checkout_remote(&name, ctx),
-            Action::Dialog(dialog) => self.dialog = Some(dialog),
+            Action::Dialog(dialog) => {
+                if matches!(dialog, Dialog::Remote { original: None, .. }) {
+                    self.ask_github(ctx);
+                }
+                self.dialog = Some(dialog);
+            }
             Action::Commit => self.commit(ctx),
             Action::Fetch => {
                 self.last_fetch = Instant::now();
@@ -2207,6 +2338,7 @@ impl RepoTab {
                     }
                 });
             }
+            Action::CreateRepo { remote, repo } => self.create_repo(remote, repo, ctx),
             Action::OpenUrl(url) => {
                 let _ = open::that_detached(url);
             }
