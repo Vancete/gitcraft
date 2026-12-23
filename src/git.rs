@@ -1,6 +1,7 @@
 //! Thin wrapper over the `git` command line. Every call shells out to the installed git, so
 //! gitcraft behaves exactly like the user's own git (config, credentials, hooks).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -176,7 +177,7 @@ pub fn init(path: &Path) -> Result<(), String> {
     run(Some(path), &["init"]).map(|_| ())
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Branch {
     /// Short name, e.g. `main` or `origin/main`.
     pub name: String,
@@ -185,6 +186,9 @@ pub struct Branch {
     pub upstream: String,
     /// e.g. `[ahead 1, behind 2]`.
     pub track: String,
+    /// What a local branch with no `upstream` here is set to pull from, if anything: a remote's
+    /// name or URL, and the ref there. A pull request's branch in a fork, for one.
+    pub follows: Option<(String, String)>,
 }
 
 impl Branch {
@@ -247,6 +251,7 @@ pub fn refs(repo: &Path) -> Result<Refs, String> {
             is_head: head == "*",
             upstream: upstream.to_owned(),
             track: track.to_owned(),
+            follows: None,
         };
         if full.starts_with("refs/heads/") {
             if branch.is_head {
@@ -266,10 +271,47 @@ pub fn refs(repo: &Path) -> Result<Refs, String> {
             refs.tags.push(branch);
         }
     }
+    if refs.local.iter().any(|b| b.upstream.is_empty()) {
+        let mut follows = followed(repo);
+        for b in refs.local.iter_mut().filter(|b| b.upstream.is_empty()) {
+            b.follows = follows.remove(&b.name);
+        }
+    }
     refs.head = run(Some(repo), &["rev-parse", "--verify", "-q", "HEAD"])
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
     Ok(refs)
+}
+
+/// The remote (name or URL) and ref each local branch is set to pull from.
+fn followed(repo: &Path) -> HashMap<String, (String, String)> {
+    let out = run(
+        Some(repo),
+        &[
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^branch\..*\.(remote|merge)$",
+        ],
+    )
+    .unwrap_or_default();
+    let mut found: HashMap<String, (String, String)> = HashMap::new();
+    for entry in out.split('\0') {
+        let Some((key, value)) = entry.split_once('\n') else {
+            continue;
+        };
+        let Some((name, key)) = key
+            .strip_prefix("branch.")
+            .and_then(|rest| rest.rsplit_once('.'))
+        else {
+            continue;
+        };
+        let (remote, merge) = found.entry(name.to_owned()).or_default();
+        let slot = if key == "remote" { remote } else { merge };
+        *slot = value.to_owned();
+    }
+    found.retain(|_, (remote, merge)| !remote.is_empty() && !merge.is_empty());
+    found
 }
 
 #[derive(Clone, Debug, Default)]

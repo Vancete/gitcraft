@@ -83,7 +83,9 @@ so your config, credentials and hooks apply as usual.
 - Stashes: stash (with a message, untracked files included), see what a stash holds, apply, pop,
   drop.
 - Pull / merge requests of GitHub (through `gh`) or GitLab (through `glab`): list, open in the
-  browser, check out, create from a branch.
+  browser, check out, create from a branch. On GitHub, each with its review and how its checks
+  (CI) went, and those from forks check out too, with no remote to add: _Pull_ and _Push_ go to
+  the fork, when its author allows it.
 - Tags: create (light or annotated, optionally pushed), push, delete locally or on the remote.
 
 **Changes and commits** (right)

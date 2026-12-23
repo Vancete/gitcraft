@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
-use crate::git::Remote;
+use crate::git::{Branch, Refs, Remote};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Forge {
@@ -32,11 +32,7 @@ impl Forge {
 
 /// The forge hosting `origin` (or the first remote), from its URL.
 pub fn detect(remotes: &[Remote]) -> Option<Forge> {
-    let remote = remotes
-        .iter()
-        .find(|r| r.name == "origin")
-        .or_else(|| remotes.first())?;
-    let url = remote.url.to_lowercase();
+    let url = default_remote(remotes)?.url.to_lowercase();
     if url.contains("github.com") || url.contains("github.") {
         Some(Forge::GitHub)
     } else if url.contains("gitlab") {
@@ -55,6 +51,218 @@ pub struct PullRequest {
     pub author: String,
     pub url: String,
     pub draft: bool,
+    /// The repository its branch is in (`owner/name`), when it isn't the one it goes to: a fork.
+    /// Only known on GitHub.
+    pub fork: Option<String>,
+    /// The commit its branch is at (GitHub).
+    pub head: String,
+    /// The fork takes pushes to the branch from who maintains the repository.
+    pub editable: bool,
+    pub review: Option<Review>,
+    /// Its local branch and its `remote/branch`, from [`link`]. The remote one may not have been
+    /// fetched yet.
+    pub local: Option<String>,
+    pub remote: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Review {
+    Approved,
+    ChangesRequested,
+    /// The repository asks for a review it doesn't have yet.
+    Required,
+}
+
+/// What became of the checks (CI) of a pull request's latest commit, by their names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checks {
+    pub passed: usize,
+    pub running: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+impl Checks {
+    /// "1 check failed: test (ubuntu)", "2 running: …", "5 passed": one per line.
+    pub fn summary(&self) -> String {
+        let named = |list: &[String], what: &str| {
+            const MOST: usize = 5;
+            let names = list.iter().take(MOST).cloned().collect::<Vec<_>>();
+            let more = match list.len().saturating_sub(MOST) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            format!("{} {what}: {}{more}", count(list.len()), names.join(", "))
+        };
+        let mut out = Vec::new();
+        if !self.failed.is_empty() {
+            out.push(named(&self.failed, "failed"));
+        }
+        if !self.running.is_empty() {
+            out.push(named(&self.running, "running"));
+        }
+        if self.passed > 0 {
+            out.push(format!("{} passed", count(self.passed)));
+        }
+        out.join("\n")
+    }
+}
+
+fn count(checks: usize) -> String {
+    match checks {
+        1 => "1 check".to_owned(),
+        n => format!("{n} checks"),
+    }
+}
+
+/// Finds each pull request's branch here: by name in the remote that is its repository, by what
+/// the local branches follow when it's in a fork with no remote ([`checkout_fork`]).
+pub fn link(prs: &mut [PullRequest], refs: &Refs, remotes: &[Remote]) {
+    let paths: Vec<(&str, Option<String>)> = remotes
+        .iter()
+        .map(|r| (r.name.as_str(), location(&r.url).map(|(_, path)| path)))
+        .collect();
+    let named = |path: &str| {
+        paths
+            .iter()
+            .find(|(_, p)| p.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(path)))
+            .map(|(name, _)| *name)
+    };
+    let default = default_remote(remotes).map(|r| r.name.as_str());
+    // Branches of someone else's, whatever they are called here.
+    let foreign = |b: &Branch| {
+        b.follows.as_ref().is_some_and(|(remote, merge)| {
+            merge.starts_with("refs/pull/") || !remotes.iter().any(|r| r.name == *remote)
+        })
+    };
+    for pr in prs {
+        let remote = match &pr.fork {
+            Some(path) => named(path),
+            None => base_path(&pr.url).and_then(|p| named(&p)).or(default),
+        };
+        let pull = pull_ref(pr.number);
+        let head = format!("refs/heads/{}", pr.branch);
+        let followed = refs.local.iter().find(|b| {
+            b.follows.as_ref().is_some_and(|(from, merge)| {
+                let its_fork = || {
+                    let fork = pr.fork.as_deref()?;
+                    let (_, path) = location(from)?;
+                    Some(path.eq_ignore_ascii_case(fork))
+                };
+                *merge == pull || (*merge == head && its_fork() == Some(true))
+            })
+        });
+        let same_name = || {
+            remote?;
+            let mut local = refs.local.iter();
+            local.find(|b| b.name == pr.branch && !foreign(b))
+        };
+        pr.local = followed.or_else(same_name).map(|b| b.name.clone());
+        pr.remote = remote.map(|r| format!("{r}/{}", pr.branch));
+    }
+}
+
+/// `origin`, or the first remote.
+fn default_remote(remotes: &[Remote]) -> Option<&Remote> {
+    remotes
+        .iter()
+        .find(|r| r.name == "origin")
+        .or_else(|| remotes.first())
+}
+
+/// The ref GitHub keeps each pull request's commits at, in the repository it goes to.
+pub fn pull_ref(number: u64) -> String {
+    format!("refs/pull/{number}/head")
+}
+
+/// The `owner/name` a pull request goes to, from its URL.
+fn base_path(url: &str) -> Option<String> {
+    let (repo, _) = url.split_once("/pull/")?;
+    location(repo).map(|(_, path)| path)
+}
+
+/// The local branch name for a pull request from a fork: its own, unless there is another branch
+/// called so here (`main`, often); then with the fork's owner in front, else its number.
+pub fn fork_branch_name(pr: &PullRequest, refs: &Refs) -> String {
+    let remote = refs.remotes.iter().flat_map(|(remote, list)| {
+        list.iter()
+            .filter_map(move |b| b.name.strip_prefix(remote.as_str())?.strip_prefix('/'))
+    });
+    let taken: Vec<&str> = refs
+        .local
+        .iter()
+        .map(|b| b.name.as_str())
+        .chain(remote)
+        .collect();
+    // Git can't have both `a` and `a/b`; a name with a dash in front would be read as an option.
+    let within = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+    let free = |name: &String| {
+        !name.starts_with('-')
+            && name != "HEAD"
+            && !taken
+                .iter()
+                .any(|t| t == name || within(t, name) || within(name, t))
+    };
+    let owner = pr.fork.as_deref().and_then(|f| f.split('/').next());
+    let numbered = format!("pr-{}", pr.number);
+    [
+        Some(pr.branch.clone()),
+        owner.map(|o| format!("{o}/{}", pr.branch)),
+        Some(numbered.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .chain((2..100).map(|n| format!("{numbered}-{n}")))
+    .find(free)
+    .unwrap_or(numbered)
+}
+
+/// The git commands that check out a pull request from a fork as the local branch `name`. It
+/// pulls from the fork, and pushes there, when its author lets maintainers do so; else it
+/// follows the pull request read-only.
+pub fn checkout_fork(pr: &PullRequest, name: &str, remotes: &[Remote]) -> Option<Vec<Vec<String>>> {
+    let default = default_remote(remotes)?;
+    let base_path = base_path(&pr.url)?;
+    let base = remotes
+        .iter()
+        .find(|r| location(&r.url).is_some_and(|(_, p)| p.eq_ignore_ascii_case(&base_path)))
+        .map(|r| (r.name.clone(), r.url.clone()));
+    let (base, base_url) = match base {
+        Some(found) => found,
+        None => {
+            let url = sibling_url(&default.url, &base_path)?;
+            (url.clone(), url)
+        }
+    };
+    let pull = pull_ref(pr.number);
+    let fork = pr.fork.as_deref().filter(|_| pr.editable);
+    let (remote, merge) = match fork.and_then(|f| sibling_url(&base_url, f)) {
+        Some(url) => (url, format!("refs/heads/{}", pr.branch)),
+        None => (base.clone(), pull.clone()),
+    };
+    let set = |key: &str, value: &str| {
+        let key = format!("branch.{name}.{key}");
+        vec!["config".to_owned(), key, value.to_owned()]
+    };
+    let fetch = format!("{pull}:refs/heads/{name}");
+    Some(vec![
+        ["fetch", "--no-tags", &base, &fetch]
+            .map(str::to_owned)
+            .to_vec(),
+        set("remote", &remote),
+        // Before `remote.pushDefault`, if there is one.
+        set("pushRemote", &remote),
+        set("merge", &merge),
+        vec!["checkout".to_owned(), name.to_owned()],
+    ])
+}
+
+/// The URL of another repository (`owner/name`) of the host of `url`, reached the same way: its
+/// protocol, user and port.
+fn sibling_url(url: &str, path: &str) -> Option<String> {
+    let (_, own) = location(url)?;
+    let at = url.rfind(&own)?;
+    let (before, after) = (url.get(..at)?, url.get(at + own.len()..)?);
+    Some(format!("{before}{path}{after}"))
 }
 
 fn tool(forge: Forge, repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -94,12 +302,57 @@ pub fn list(repo: &Path, forge: Forge) -> Result<Vec<PullRequest>, String> {
                 "--limit",
                 "100",
                 "--json",
-                "number,title,headRefName,author,url,isDraft",
+                "number,title,headRefName,headRefOid,author,url,isDraft,isCrossRepository,\
+                 headRepository,headRepositoryOwner,maintainerCanModify,reviewDecision",
             ],
         )?,
         Forge::GitLab => tool(forge, repo, &["mr", "list", "--output", "json"])?,
     };
     parse(forge, &out)
+}
+
+/// The checks of the open pull requests that have any (GitHub), by number. Apart from [`list`],
+/// that doesn't have to wait for them: with many pull requests they take GitHub some seconds.
+pub fn checks(repo: &Path) -> Result<HashMap<u64, Checks>, String> {
+    let fields = "number,statusCheckRollup";
+    let list = ["pr", "list", "--state", "open", "--limit", "100", "--json"];
+    let mut args = list.to_vec();
+    args.push(fields);
+    parse_checks(&tool(Forge::GitHub, repo, &args)?)
+}
+
+fn parse_checks(json: &str) -> Result<HashMap<u64, Checks>, String> {
+    let items: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|e| format!("unexpected gh output: {e}"))?;
+    let mut out = HashMap::new();
+    for item in &items {
+        let Some(number) = item.get("number").and_then(|n| n.as_u64()) else {
+            continue;
+        };
+        let rollup = item.get("statusCheckRollup").and_then(|c| c.as_array());
+        let mut checks = Checks::default();
+        for check in rollup.into_iter().flatten() {
+            let s = |key: &str| check.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+            // Actions and apps report check runs; other services, the older commit statuses.
+            let status = s("state");
+            let (name, outcome) = match status {
+                "" if s("status") == "COMPLETED" => (s("name"), s("conclusion")),
+                "" => (s("name"), "PENDING"),
+                _ => (s("context"), status),
+            };
+            match outcome {
+                "SUCCESS" | "NEUTRAL" => checks.passed += 1,
+                "SKIPPED" | "STALE" => {}
+                "PENDING" | "EXPECTED" => checks.running.push(name.to_owned()),
+                // FAILURE, ERROR, TIMED_OUT, CANCELLED, ACTION_REQUIRED, STARTUP_FAILURE.
+                _ => checks.failed.push(name.to_owned()),
+            }
+        }
+        if checks != Checks::default() {
+            out.insert(number, checks);
+        }
+    }
+    Ok(out)
 }
 
 fn parse(forge: Forge, json: &str) -> Result<Vec<PullRequest>, String> {
@@ -116,6 +369,8 @@ fn parse(forge: Forge, json: &str) -> Result<Vec<PullRequest>, String> {
         }
         cur.as_str().map(str::to_owned).unwrap_or_default()
     };
+    let flag =
+        |v: &serde_json::Value, key: &str| v.get(key).and_then(|f| f.as_bool()).unwrap_or(false);
     Ok(items
         .iter()
         .map(|item| match forge {
@@ -125,10 +380,23 @@ fn parse(forge: Forge, json: &str) -> Result<Vec<PullRequest>, String> {
                 branch: s(item, &["headRefName"]),
                 author: s(item, &["author", "login"]),
                 url: s(item, &["url"]),
-                draft: item
-                    .get("isDraft")
-                    .and_then(|d| d.as_bool())
-                    .unwrap_or(false),
+                draft: flag(item, "isDraft"),
+                // A fork deleted since has no name, but it isn't this repository.
+                fork: flag(item, "isCrossRepository").then(|| {
+                    let owner = s(item, &["headRepositoryOwner", "login"]);
+                    format!("{owner}/{}", s(item, &["headRepository", "name"]))
+                }),
+                head: s(item, &["headRefOid"]),
+                editable: flag(item, "maintainerCanModify")
+                    && !s(item, &["headRepository", "name"]).is_empty(),
+                review: match s(item, &["reviewDecision"]).as_str() {
+                    "APPROVED" => Some(Review::Approved),
+                    "CHANGES_REQUESTED" => Some(Review::ChangesRequested),
+                    "REVIEW_REQUIRED" => Some(Review::Required),
+                    _ => None,
+                },
+                local: None,
+                remote: None,
             },
             Forge::GitLab => PullRequest {
                 number: item.get("iid").and_then(|n| n.as_u64()).unwrap_or(0),
@@ -136,7 +404,13 @@ fn parse(forge: Forge, json: &str) -> Result<Vec<PullRequest>, String> {
                 branch: s(item, &["source_branch"]),
                 author: s(item, &["author", "username"]),
                 url: s(item, &["web_url"]),
-                draft: item.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
+                draft: flag(item, "draft"),
+                fork: None,
+                head: String::new(),
+                editable: false,
+                review: None,
+                local: None,
+                remote: None,
             },
         })
         .collect())
@@ -433,5 +707,184 @@ mod tests {
         let gl = r#"[{"iid":3,"title":"Add","source_branch":"feat","author":{"username":"bo"},"web_url":"u","draft":false}]"#;
         let mrs = parse(Forge::GitLab, gl).unwrap_or_default();
         assert_eq!((mrs[0].number, mrs[0].author.as_str()), (3, "bo"));
+    }
+
+    fn remote(name: &str, url: &str) -> Remote {
+        Remote {
+            name: name.into(),
+            url: url.into(),
+        }
+    }
+
+    fn branch(name: &str) -> Branch {
+        Branch {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// #7, from `fork`'s branch `name` into owner/repo.
+    fn pull(name: &str, fork: Option<&str>, editable: bool) -> PullRequest {
+        let (owner, repo) = fork.and_then(|f| f.split_once('/')).unwrap_or_default();
+        let json = serde_json::json!([{
+            "number": 7,
+            "title": "Fix",
+            "headRefName": name,
+            "headRefOid": "abc",
+            "author": {"login": owner},
+            "url": "https://github.com/owner/repo/pull/7",
+            "isDraft": false,
+            "isCrossRepository": fork.is_some(),
+            "headRepository": {"name": repo},
+            "headRepositoryOwner": {"login": owner},
+            "maintainerCanModify": editable,
+            "reviewDecision": "CHANGES_REQUESTED",
+        }]);
+        let mut prs = parse(Forge::GitHub, &json.to_string()).unwrap_or_default();
+        assert_eq!(prs.len(), 1);
+        prs.remove(0)
+    }
+
+    #[test]
+    fn pull_requests_know_their_fork_and_review() {
+        let pr = pull("fix", Some("ana/repo"), true);
+        assert_eq!(pr.fork.as_deref(), Some("ana/repo"));
+        assert_eq!(pr.review, Some(Review::ChangesRequested));
+        assert!(pr.editable);
+        assert_eq!(pull("fix", None, false).fork, None);
+        // A fork deleted since: no name, and nowhere to push.
+        let gone = r#"[{"number":7,"isCrossRepository":true,"headRepository":null,
+            "headRepositoryOwner":null,"maintainerCanModify":true,"reviewDecision":""}]"#;
+        let prs = parse(Forge::GitHub, gone).unwrap_or_default();
+        assert_eq!(prs[0].fork.as_deref(), Some("/"));
+        assert!(!prs[0].editable && prs[0].review.is_none());
+    }
+
+    #[test]
+    fn links_pull_requests_to_their_branches() {
+        let origin = remote("origin", "git@github.com:Owner/repo.git");
+        let mut refs = Refs {
+            local: vec![branch("main"), branch("fix")],
+            ..Default::default()
+        };
+        let linked = |pr: PullRequest, refs: &Refs, remotes: &[Remote]| {
+            let mut prs = [pr];
+            link(&mut prs, refs, remotes);
+            let [pr] = prs;
+            (pr.local, pr.remote)
+        };
+        let some = |s: &str| Some(s.to_owned());
+        let own = std::slice::from_ref(&origin);
+        // One of the repository's own branches.
+        assert_eq!(
+            linked(pull("fix", None, false), &refs, own),
+            (some("fix"), some("origin/fix"))
+        );
+        // A fork's `main` isn't the `main` here.
+        let theirs = pull("main", Some("ana/repo"), true);
+        assert_eq!(linked(theirs.clone(), &refs, own), (None, None));
+        // In a clone of one's fork, it is.
+        let mine = [
+            remote("origin", "https://github.com/ana/repo"),
+            remote("upstream", "https://github.com/owner/repo"),
+        ];
+        assert_eq!(
+            linked(theirs.clone(), &refs, &mine),
+            (some("main"), some("origin/main"))
+        );
+        // Checked out from the fork, under another name.
+        let mut here = branch("ana/main");
+        here.follows = Some((
+            "git@github.com:ana/repo.git".to_owned(),
+            "refs/heads/main".to_owned(),
+        ));
+        refs.local.push(here);
+        assert_eq!(linked(theirs, &refs, own), (some("ana/main"), None));
+        // Read-only, by its number; and a branch of the fork's isn't the repository's.
+        if let Some(b) = refs.local.iter_mut().find(|b| b.name == "fix") {
+            b.follows = Some(("origin".to_owned(), "refs/pull/7/head".to_owned()));
+        }
+        let pr = pull("other", Some("bo/repo"), false);
+        assert_eq!(linked(pr, &refs, own), (some("fix"), None));
+        let mut pr = pull("fix", None, false);
+        pr.number = 8;
+        assert_eq!(linked(pr, &refs, own), (None, some("origin/fix")));
+    }
+
+    #[test]
+    fn names_for_the_branches_of_forks() {
+        let refs = |local: &[&str], remote: &[&str]| Refs {
+            local: local.iter().map(|b| branch(b)).collect(),
+            remotes: vec![("origin".into(), remote.iter().map(|b| branch(b)).collect())],
+            ..Default::default()
+        };
+        let name =
+            |head: &str, refs: &Refs| fork_branch_name(&pull(head, Some("ana/repo"), true), refs);
+        assert_eq!(name("fix", &refs(&["main"], &["origin/main"])), "fix");
+        assert_eq!(name("main", &refs(&["fix"], &["origin/main"])), "ana/main");
+        assert_eq!(name("fix/a", &refs(&["fix"], &[])), "ana/fix/a");
+        assert_eq!(name("fix", &refs(&["fix/a"], &[])), "ana/fix");
+        assert_eq!(name("fix", &refs(&["fix", "ana"], &[])), "pr-7");
+        assert_eq!(name("fix", &refs(&["fix", "ana", "pr-7"], &[])), "pr-7-2");
+        // Never something git would read as an option, or as HEAD.
+        assert_eq!(name("-f", &refs(&[], &[])), "ana/-f");
+        assert_eq!(name("HEAD", &refs(&[], &[])), "ana/HEAD");
+    }
+
+    #[test]
+    fn checks_out_from_forks() {
+        let run = |pr: &PullRequest, remotes: &[Remote]| -> Vec<String> {
+            let run = checkout_fork(pr, "fix", remotes).unwrap_or_default();
+            run.iter().map(|op| op.join(" ")).collect()
+        };
+        let editable = pull("fix", Some("ana/repo2"), true);
+        // Over the protocol, user and host alias of the repository's own remote.
+        assert_eq!(
+            run(&editable, &[remote("origin", "git@work:owner/repo.git")]),
+            [
+                "fetch --no-tags origin refs/pull/7/head:refs/heads/fix",
+                "config branch.fix.remote git@work:ana/repo2.git",
+                "config branch.fix.pushRemote git@work:ana/repo2.git",
+                "config branch.fix.merge refs/heads/fix",
+                "checkout fix",
+            ]
+        );
+        // Not editable, in a clone with no remote for the repository it goes to.
+        let run = run(
+            &pull("fix", Some("ana/repo2"), false),
+            &[remote("origin", "https://github.com/me/repo.git")],
+        );
+        assert_eq!(
+            run[0],
+            "fetch --no-tags https://github.com/owner/repo.git refs/pull/7/head:refs/heads/fix"
+        );
+        assert_eq!(run[3], "config branch.fix.merge refs/pull/7/head");
+    }
+
+    #[test]
+    fn checks_by_outcome() {
+        let json = r#"[
+            {"number": 1, "statusCheckRollup": []},
+            {"number": 2, "statusCheckRollup": [
+                {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                {"__typename": "CheckRun", "name": "docs", "status": "COMPLETED", "conclusion": "SKIPPED"},
+                {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE"},
+                {"__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": ""},
+                {"__typename": "StatusContext", "context": "ci/old", "state": "SUCCESS"},
+                {"__typename": "StatusContext", "context": "deploy", "state": "PENDING"}]},
+            {"number": 3, "statusCheckRollup": [
+                {"__typename": "CheckRun", "name": "docs", "status": "COMPLETED", "conclusion": "SKIPPED"}]}
+        ]"#;
+        let checks = parse_checks(json).unwrap_or_default();
+        assert_eq!(checks.keys().collect::<Vec<_>>(), [&2]);
+        assert_eq!(
+            checks[&2].summary(),
+            "1 check failed: test\n2 checks running: build, deploy\n2 checks passed"
+        );
+        let many = Checks {
+            failed: (1..=7).map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(many.summary(), "7 checks failed: 1, 2, 3, 4, 5 and 2 more");
     }
 }

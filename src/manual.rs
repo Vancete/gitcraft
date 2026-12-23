@@ -68,6 +68,8 @@ const FEATURES: &[(&str, &[&str])] = &[
             "Left pane: local branches with ahead / behind counts, remotes, worktrees, stashes, pull requests and tags.",
             "Branches are grouped into folders by the / in their names (feature/login goes in feature), folders on top; the one with the checked-out branch starts open. A setting turns it off.",
             "The + by Remotes adds one by its URL or, with the GitHub CLI (gh) installed, creates the repository on GitHub and pushes the checked-out branch to it.",
+            "GitHub's pull requests show their review and, on the right, their checks (CI): a tick when they passed, a cross when one failed, a dot while they run. Hover one to see which.",
+            "Right-click a pull request to check it out, from a fork too: Pull and Push then go to the fork, if its author lets you push to it.",
             "Conflicts open in a three-pane editor with Ours, Theirs and Both for each conflict.",
             "Right-click a file for its history and blame.",
             "A terminal panel with tabs, in the repository's folder.",

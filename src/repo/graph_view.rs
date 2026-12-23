@@ -795,8 +795,7 @@ impl RepoTab {
                                     t.hover,
                                 );
                             }
-                            let pr = b.kind == BadgeKind::Branch
-                                && self.prs.iter().any(|p| p.branch == b.label);
+                            let pr = b.kind == BadgeKind::Branch && self.has_pr(&b.label);
                             ref_pill(ui, ui.painter(), slot.left_center(), b, lane, slot_w, pr);
                             let hint = match self.pill_checkout(b) {
                                 _ if b.head => "checked out",
@@ -1004,8 +1003,7 @@ impl RepoTab {
             let more = badges.len() - 1;
             let more_w = if more > 0 { 28.0 } else { 0.0 };
             let max_w = cols.refs - 10.0 - AVATAR_D - 8.0 - more_w - 14.0;
-            let has_pr =
-                first.kind == BadgeKind::Branch && self.prs.iter().any(|p| p.branch == first.label);
+            let has_pr = first.kind == BadgeKind::Branch && self.has_pr(&first.label);
             let pill = ref_pill(
                 ui,
                 &rp,

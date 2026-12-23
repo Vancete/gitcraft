@@ -10,6 +10,7 @@ use super::{
     Action, Dialog, Refresh, RepoTab, Undo, compare_action, fast_forward_action, merge_action, ops,
     rebase_action,
 };
+use crate::forge::{self, Checks, Review};
 use crate::git::{self, Branch};
 use crate::icons;
 use crate::settings::Settings;
@@ -209,7 +210,7 @@ impl RepoTab {
             .worktrees
             .iter()
             .find(|w| !w.current && w.branch.as_deref() == Some(b.name.as_str()));
-        let has_pr = self.prs.iter().any(|p| p.branch == b.name);
+        let has_pr = self.has_pr(&b.name);
         let full = local_ref(&b.name);
         // The checked-out branch is always drawn.
         let eye = (!b.is_head).then(|| self.graph_filter.shows(&full));
@@ -229,7 +230,14 @@ impl RepoTab {
             acts.push(Action::BranchFilter(Change::Toggle(full)));
         }
         let tip = match (b.upstream.is_empty(), b.upstream_gone()) {
-            (true, _) => "Not tracking a remote branch".to_owned(),
+            (true, _) => match &b.follows {
+                Some((from, there)) => {
+                    let from = forge::location(from).map_or_else(|| from.clone(), |(_, path)| path);
+                    let there = there.strip_prefix("refs/heads/").unwrap_or(there);
+                    format!("Follows {there} of {from}")
+                }
+                None => "Not tracking a remote branch".to_owned(),
+            },
             (false, true) => format!("{} was deleted on the remote", b.upstream),
             (false, false) => format!("Tracks {}", b.upstream),
         };
@@ -409,7 +417,7 @@ impl RepoTab {
             });
         }
         if let Some(forge) = self.forge {
-            let existing = self.prs.iter().find(|p| p.branch == b.name);
+            let existing = self.prs.iter().find(|p| p.local.as_ref() == Some(&b.name));
             match existing {
                 Some(pr) => {
                     if ui
@@ -672,7 +680,7 @@ impl RepoTab {
                     continue;
                 };
                 let short = names.get(index).copied().unwrap_or(&b.name);
-                let has_pr = self.prs.iter().any(|p| p.branch == short);
+                let has_pr = self.prs.iter().any(|p| p.remote.as_ref() == Some(&b.name));
                 let full = remote_ref(&b.name);
                 let (r, eye_clicked) = branch_row_indented(
                     ui,
@@ -818,6 +826,11 @@ impl RepoTab {
         }
     }
 
+    /// Whether a local branch has a pull request open.
+    pub(super) fn has_pr(&self, branch: &str) -> bool {
+        self.prs.iter().any(|p| p.local.as_deref() == Some(branch))
+    }
+
     fn pr_section(&self, ui: &mut Ui, acts: &mut Vec<Action>, idle: bool) {
         let Some(forge) = self.forge else { return };
         let t = Tokens::get(ui.ctx());
@@ -855,7 +868,13 @@ impl RepoTab {
                 13.0,
                 if pr.draft { t.text_faint } else { t.success },
             );
-            let p = ui.painter_at(rect);
+            let checks = self.pr_checks.as_ref().map(|all| all.get(&pr.number));
+            let mut text_rect = rect;
+            if let Ok(Some(checks)) = checks {
+                text_rect.max.x -= 26.0;
+                checks_mark(ui, pos2(rect.right() - 14.0, y), checks);
+            }
+            let p = ui.painter_at(text_rect);
             p.text(
                 pos2(rect.left() + 48.0, y - 7.0),
                 Align2::LEFT_CENTER,
@@ -863,36 +882,53 @@ impl RepoTab {
                 egui::FontId::proportional(12.5),
                 t.text,
             );
+            let review = pr.review.map(|review| match review {
+                Review::Approved => ("Approved", t.success),
+                Review::ChangesRequested => ("Changes requested", t.danger),
+                Review::Required => ("Review required", t.warning),
+            });
+            // The review first: the names after it are what a narrow pane cuts.
+            let small = egui::FontId::proportional(11.0);
+            let mut left = pos2(rect.left() + 48.0, y + 8.0);
+            if let Some((text, color)) = review {
+                let drawn = p.text(left, Align2::LEFT_CENTER, text, small.clone(), color);
+                left.x = drawn.right();
+            }
             let sub = format!(
-                "{} · {}{}",
+                "{}{} · {}{}",
+                if review.is_some() { " · " } else { "" },
                 pr.branch,
                 pr.author,
                 if pr.draft { " · draft" } else { "" }
             );
-            p.text(
-                pos2(rect.left() + 48.0, y + 8.0),
-                Align2::LEFT_CENTER,
-                sub,
-                egui::FontId::proportional(11.0),
-                t.text_faint,
-            );
-            let r = r.on_hover_text(format!("{}\nDouble-click to open in the browser", pr.url));
-            // The branch's tip, local or on a remote.
+            p.text(left, Align2::LEFT_CENTER, sub, small, t.text_faint);
+            let r = r.on_hover_ui(|ui| {
+                ui.strong(&pr.title);
+                ui.label(&pr.url);
+                match checks {
+                    Ok(Some(checks)) => {
+                        ui.label(checks.summary());
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        let e = e.lines().next().unwrap_or_default();
+                        ui.label(format!("Its checks couldn't be read: {e}"));
+                    }
+                }
+                ui.label("Double-click to open in the browser");
+            });
+            // The branch's tip, local or on a remote; for a fork's, its commit if it's here.
             let target = self
                 .refs
                 .local
                 .iter()
-                .find(|b| b.name == pr.branch)
+                .find(|b| pr.local.as_ref() == Some(&b.name))
                 .or_else(|| {
-                    self.refs
-                        .remotes
-                        .iter()
-                        .flat_map(|(_, l)| l.iter())
-                        .find(|b| {
-                            b.name.split_once('/').map(|(_, n)| n) == Some(pr.branch.as_str())
-                        })
+                    let mut remote = self.refs.remotes.iter().flat_map(|(_, l)| l.iter());
+                    remote.find(|b| pr.remote.as_ref() == Some(&b.name))
                 })
-                .map(|b| b.target.clone());
+                .map(|b| b.target.clone())
+                .or_else(|| self.index.contains_key(&pr.head).then(|| pr.head.clone()));
             if r.double_clicked() {
                 acts.push(Action::OpenUrl(pr.url.clone()));
             } else if r.clicked()
@@ -906,23 +942,45 @@ impl RepoTab {
                     if ui.button("Open in the browser").clicked() {
                         acts.push(Action::OpenUrl(pr.url.clone()));
                     }
+                    if matches!(checks, Ok(Some(_)))
+                        && ui.button("Open its checks in the browser").clicked()
+                    {
+                        acts.push(Action::OpenUrl(format!("{}/checks", pr.url)));
+                    }
+                    let name = match (&pr.local, &pr.remote) {
+                        (Some(local), _) => local.clone(),
+                        (None, Some(_)) => pr.branch.clone(),
+                        (None, None) => forge::fork_branch_name(pr, &self.refs),
+                    };
+                    let current = self.refs.current.as_ref() == Some(&name);
                     if ui
-                        .add_enabled(idle, egui::Button::new(format!("Check out {}", pr.branch)))
+                        .add_enabled(
+                            idle && !current,
+                            egui::Button::new(format!("Check out {name}")),
+                        )
                         .clicked()
                     {
-                        if self.refs.local.iter().any(|b| b.name == pr.branch) {
-                            acts.push(Action::Checkout(pr.branch.clone()));
-                        } else {
-                            let remote =
-                                self.default_remote().unwrap_or_else(|| "origin".to_owned());
-                            acts.push(Action::CheckoutRemote(format!("{remote}/{}", pr.branch)));
-                        }
+                        acts.push(Action::CheckoutPr(pr.number));
                     }
                     if ui.button("Copy URL").clicked() {
                         ui.ctx().copy_text(pr.url.clone());
                     }
                 });
         }
+    }
+}
+
+/// How a pull request's checks went, as GitHub marks it: a cross if any failed, a dot while some
+/// run, else a tick.
+fn checks_mark(ui: &Ui, center: egui::Pos2, checks: &Checks) {
+    let t = Tokens::get(ui.ctx());
+    let rect = Rect::from_center_size(center, vec2(16.0, 16.0));
+    if !checks.failed.is_empty() {
+        icons::paint(ui, rect, "x", 13.0, t.danger);
+    } else if !checks.running.is_empty() {
+        ui.painter().circle_filled(center, 3.5, t.warning);
+    } else {
+        icons::paint(ui, rect, "check", 13.0, t.success);
     }
 }
 

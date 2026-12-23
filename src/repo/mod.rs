@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, Ui};
 
-use crate::forge::{self, Forge, PullRequest};
+use crate::forge::{self, Checks, Forge, PullRequest};
 use crate::git::{
     self, Commit, CommitDetail, Identity, InProgress, Refs, Remote, Stash, StatusFile, WorkStatus,
     Worktree,
@@ -64,6 +64,7 @@ enum Msg {
     /// A comparison's files, for the request numbered so.
     Compare(u64, Result<CompareData, String>),
     Prs(Result<Vec<PullRequest>, String>),
+    PrChecks(Result<HashMap<u64, Checks>, String>),
     GhInstalled(bool),
     GithubOwners(Result<Vec<String>, String>),
     /// A repository created on GitHub and added as `remote`: its URL.
@@ -342,6 +343,8 @@ pub(crate) enum Action {
         target: String,
     },
     CheckoutRemote(String),
+    /// Checks out the branch of the pull request numbered so, wherever it is.
+    CheckoutPr(u64),
     Dialog(Dialog),
     Commit,
     Fetch,
@@ -465,6 +468,8 @@ pub struct RepoTab {
     identity: Identity,
     forge: Option<Forge>,
     prs: Vec<PullRequest>,
+    /// The checks of those that have any, by number, or why they couldn't be read.
+    pr_checks: Result<HashMap<u64, Checks>, String>,
     pr_error: Option<String>,
     prs_loaded: Option<Instant>,
     github: GitHubCli,
@@ -572,6 +577,7 @@ impl RepoTab {
             identity: Identity::default(),
             forge: None,
             prs: Vec::new(),
+            pr_checks: Ok(HashMap::new()),
             pr_error: None,
             prs_loaded: None,
             github: GitHubCli::default(),
@@ -694,6 +700,10 @@ impl RepoTab {
         self.prs_loaded = Some(Instant::now());
         let path = self.path.clone();
         spawn(&self.tx, ctx, move || Msg::Prs(forge::list(&path, forge)));
+        if forge == Forge::GitHub {
+            let path = self.path.clone();
+            spawn(&self.tx, ctx, move || Msg::PrChecks(forge::checks(&path)));
+        }
     }
 
     /// Watches the folder so changes made elsewhere (editor, terminal) show up by themselves.
@@ -1261,6 +1271,56 @@ impl RepoTab {
         );
     }
 
+    /// Checks out a pull request's branch: the one here, else a new one from the remote it's in
+    /// or, for a fork with no remote, from the pull request itself.
+    fn checkout_pr(&mut self, number: u64, ctx: &egui::Context) {
+        let Some(pr) = self.prs.iter().find(|p| p.number == number).cloned() else {
+            return;
+        };
+        if let Some(local) = &pr.local {
+            return self.checkout(local, ctx);
+        }
+        let (name, run) = match &pr.remote {
+            Some(there) => {
+                let mut fetched = self.refs.remotes.iter().flat_map(|(_, list)| list);
+                if fetched.any(|b| b.name == *there) {
+                    return self.checkout_remote(there, ctx);
+                }
+                let remote = there.strip_suffix(&format!("/{}", pr.branch));
+                let refspec = format!("+refs/heads/{}:refs/remotes/{there}", pr.branch);
+                let run = ops(&[
+                    &["fetch", remote.unwrap_or("origin"), &refspec],
+                    &["checkout", "--track", there],
+                ]);
+                (pr.branch.clone(), Some(run))
+            }
+            None => {
+                let name = forge::fork_branch_name(&pr, &self.refs);
+                let run = forge::checkout_fork(&pr, &name, &self.remotes);
+                (name, run)
+            }
+        };
+        let Some(run) = run else {
+            self.status = Some((format!("No remote to get #{number} from"), true));
+            return;
+        };
+        let previous = self
+            .refs
+            .current
+            .clone()
+            .unwrap_or_else(|| self.refs.head.clone());
+        let undo = if previous.is_empty() {
+            Undo::None
+        } else {
+            Undo::Custom {
+                undo: ops(&[&["checkout", &previous], &["branch", "-D", &name]]),
+                redo: run.clone(),
+            }
+        };
+        let label = format!("Checkout {name} (#{number})");
+        self.run_undoable(&label, run, Refresh::All, undo, ctx);
+    }
+
     /// Moves `branch` to `target`, further on: checks it out if it isn't, and fast-forwards
     /// it with the uncommitted changes stashed around. Branches that have diverged get the
     /// choice of rebasing, merging or resetting in the toolbar instead. Undoing goes back and
@@ -1566,6 +1626,35 @@ impl RepoTab {
             );
             return;
         }
+        // The branch of a pull request from a fork goes back to the fork.
+        let follows = self
+            .refs
+            .local
+            .iter()
+            .find(|b| b.name == current)
+            .and_then(|b| b.follows.clone());
+        if let Some((from, merge)) = follows {
+            if merge.starts_with("refs/pull/") {
+                self.status = Some((
+                    "This pull request takes no pushes. Right-click the branch to push it to a \
+                     remote of yours"
+                        .to_owned(),
+                    true,
+                ));
+                return;
+            }
+            if !self.remotes.iter().any(|r| r.name == from) {
+                let to = forge::location(&from).map_or_else(|| from.clone(), |(_, path)| path);
+                self.run_ops(
+                    &format!("Push {current} to {to}"),
+                    ops(&[&["push", &from, &format!("refs/heads/{current}:{merge}")]]),
+                    Refresh::All,
+                    OpKind::Normal(Undo::None, String::new()),
+                    ctx,
+                );
+                return;
+            }
+        }
         // First push of a branch: publish it and track the remote one.
         match self.default_remote() {
             Some(remote) => self.run_ops(
@@ -1860,6 +1949,17 @@ impl RepoTab {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
 
+        // Checks that are running: how they end changes nothing here to notice it by.
+        const CHECKS_EVERY: Duration = Duration::from_secs(60);
+        let running =
+            |checks: &HashMap<u64, Checks>| checks.values().any(|c| !c.running.is_empty());
+        if self.pr_checks.as_ref().is_ok_and(running) {
+            if self.prs_loaded.is_none_or(|t| t.elapsed() > CHECKS_EVERY) {
+                self.load_prs(ctx);
+            }
+            ctx.request_repaint_after(CHECKS_EVERY);
+        }
+
         // Debounced search while typing.
         if let Some(at) = self.search.edited
             && at.elapsed() > Duration::from_millis(350)
@@ -1897,8 +1997,10 @@ impl RepoTab {
                         if forge != self.forge {
                             self.forge = forge;
                             self.prs.clear();
+                            self.pr_checks = Ok(HashMap::new());
                             self.prs_loaded = None;
                         }
+                        forge::link(&mut self.prs, &self.refs, &self.remotes);
                         if self
                             .prs_loaded
                             .is_none_or(|t| t.elapsed() > Duration::from_secs(120))
@@ -2073,10 +2175,12 @@ impl RepoTab {
             Msg::Prs(result) => match result {
                 Ok(prs) => {
                     self.prs = prs;
+                    forge::link(&mut self.prs, &self.refs, &self.remotes);
                     self.pr_error = None;
                 }
                 Err(e) => self.pr_error = Some(e),
             },
+            Msg::PrChecks(checks) => self.pr_checks = checks,
             Msg::GhInstalled(installed) => {
                 self.github.installed = installed;
                 if installed {
@@ -2248,6 +2352,7 @@ impl RepoTab {
                 self.reload(ctx);
             }
             Action::CheckoutRemote(name) => self.checkout_remote(&name, ctx),
+            Action::CheckoutPr(number) => self.checkout_pr(number, ctx),
             Action::Dialog(dialog) => {
                 if matches!(dialog, Dialog::Remote { original: None, .. }) {
                     self.ask_github(ctx);
