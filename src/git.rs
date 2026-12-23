@@ -70,13 +70,54 @@ pub struct Credentials {
 /// asks them to store what this one gave.
 const ENV_HELPER: &str = "credential.helper=!f() { test \"$1\" = get && echo \"username=$GITCRAFT_GIT_USERNAME\" && echo \"password=$GITCRAFT_GIT_PASSWORD\"; }; f";
 
-/// [`run`], answering a credential request with `creds` when given.
+/// How a git command signs in to HTTPS remotes, when it isn't only up to git.
+#[derive(Clone)]
+pub enum SignIn {
+    /// With what was typed, after git's own helpers.
+    Typed(Credentials),
+    /// On these hosts, with the accounts of `gh`.
+    Gh(Vec<GhHost>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GhHost {
+    pub host: String,
+    /// Whose account; `None` for the one `gh` uses there.
+    pub login: Option<String>,
+}
+
+/// Arguments that make a git command sign in to `host` over HTTPS as `gh` does, or as another of
+/// its accounts. The login goes through a shell: see `Login::is_plain`.
+pub fn gh_sign_in(host: &str, login: Option<&str>) -> Vec<String> {
+    let key = format!("credential.https://{host}");
+    let helper = match login {
+        None => "gh auth git-credential".to_owned(),
+        // The token goes from gh to git, never in a command line.
+        Some(login) => format!(
+            "f() {{ test \"$1\" = get || return 0; \
+             t=$(gh auth token --hostname {host} --user {login}) && \
+             printf 'username=%s\\npassword=%s\\n' {login} \"$t\"; }}; f"
+        ),
+    };
+    [
+        // Emptied, a user set for the host doesn't get in the way of gh's.
+        format!("{key}.username="),
+        // The empty one drops the helpers configured before it, which would answer first.
+        format!("{key}.helper="),
+        format!("{key}.helper=!{helper}"),
+    ]
+    .into_iter()
+    .flat_map(|config| ["-c".to_owned(), config])
+    .collect()
+}
+
+/// [`run`], signing in as `sign_in` says when given.
 pub fn run_with(
     dir: Option<&Path>,
     args: &[&str],
-    creds: Option<&Credentials>,
+    sign_in: Option<&SignIn>,
 ) -> Result<String, String> {
-    run_inner(dir, args, &[0], creds, true)
+    run_inner(dir, args, &[0], sign_in, true)
 }
 
 /// [`run_with`] for work in the background (the periodic fetch): ssh's questions (a passphrase, a
@@ -84,9 +125,9 @@ pub fn run_with(
 pub fn run_quiet_with(
     dir: Option<&Path>,
     args: &[&str],
-    creds: Option<&Credentials>,
+    sign_in: Option<&SignIn>,
 ) -> Result<String, String> {
-    run_inner(dir, args, &[0], creds, false)
+    run_inner(dir, args, &[0], sign_in, false)
 }
 
 /// Whether `err` says git needed a username / password it couldn't get or that were refused.
@@ -110,7 +151,7 @@ fn run_inner(
     dir: Option<&Path>,
     args: &[&str],
     ok: &[i32],
-    creds: Option<&Credentials>,
+    sign_in: Option<&SignIn>,
     ask: bool,
 ) -> Result<String, String> {
     let mut cmd = git_cmd();
@@ -122,10 +163,17 @@ fn run_inner(
     if let Some(dir) = dir {
         cmd.arg("-C").arg(dir);
     }
-    if let Some(c) = creds {
-        cmd.args(["-c", ENV_HELPER]);
-        cmd.env("GITCRAFT_GIT_USERNAME", &c.username);
-        cmd.env("GITCRAFT_GIT_PASSWORD", &c.password);
+    match sign_in {
+        Some(SignIn::Typed(c)) => {
+            cmd.args(["-c", ENV_HELPER]);
+            cmd.env("GITCRAFT_GIT_USERNAME", &c.username);
+            cmd.env("GITCRAFT_GIT_PASSWORD", &c.password);
+        }
+        Some(SignIn::Gh(hosts)) => {
+            let accounts = hosts.iter().map(|h| (&h.host, h.login.as_deref()));
+            cmd.args(accounts.flat_map(|(host, login)| gh_sign_in(host, login)));
+        }
+        None => {}
     }
     cmd.args(args);
     let out = cmd
@@ -148,9 +196,9 @@ fn run_inner(
 }
 
 /// `git clone url dest`, run from `dest`'s parent.
-pub fn clone(url: &str, dest: &Path, creds: Option<&Credentials>) -> Result<(), String> {
+pub fn clone(url: &str, dest: &Path, sign_in: Option<&SignIn>) -> Result<(), String> {
     let dest = dest.to_string_lossy();
-    run_with(None, &["clone", "--", url, &dest], creds).map(|_| ())
+    run_with(None, &["clone", "--", url, &dest], sign_in).map(|_| ())
 }
 
 /// The folder name `git clone` would pick for `url`.

@@ -137,6 +137,11 @@ so your config, credentials and hooks apply as usual.
   real pseudo-terminal (ConPTY on Windows) with colours, scrollback, mouse selection and copy
   (Ctrl+C with a selection, Ctrl+Shift+C or right-click).
 - Command palette (Ctrl+P): every action and branch, fuzzy matched.
+- With the GitHub CLI (`gh`) signed in, its account at the top right. When there are several, click
+  it to give the open repository one of its own; the rest use the active one, which the same menu
+  switches. Pull requests and new repositories go through it, and so do git's pushes, pulls and
+  clones on GitHub over HTTPS (a setting; a user in the remote's URL goes first). Only the
+  account's name is remembered: the tokens stay in `gh`.
 - Manual (F1, or the book in the title bar): what each part does and every keyboard shortcut.
 - Avatars: on a GitHub repository, the authors' GitHub accounts (through `gh` when installed, else
   GitHub's API); on GitLab, the host's avatar API; elsewhere Gravatar (a hash of the email).
@@ -212,6 +217,7 @@ was made this way, on a demo repository.
 | `src/git.rs`             | `git` CLI wrapper and output parsing (refs, log, status, stashes, remotes, search) |
 | `src/graph.rs`           | lane layout for the commit graph                                                   |
 | `src/forge.rs`           | pull / merge requests through `gh` and `glab`, new GitHub repositories             |
+| `src/gh_account.rs`      | the pill with the account of `gh`, each repository's own, and switching the active |
 | `src/avatars.rs`         | avatars from GitHub, GitLab or Gravatar, cached on disk                            |
 | `src/update.rs`          | new-release check                                                                  |
 | `src/desktop_entry.rs`   | applications menu entry for the AppImage                                           |

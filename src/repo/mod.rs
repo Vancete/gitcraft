@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, Ui};
 
-use crate::forge::{self, Checks, Forge, PullRequest};
+use crate::forge::{self, Checks, Forge, Login, PullRequest};
+use crate::gh_account;
 use crate::git::{
     self, Commit, CommitDetail, Identity, InProgress, Refs, Remote, Stash, StatusFile, WorkStatus,
     Worktree,
@@ -539,6 +540,8 @@ pub struct RepoTab {
     queued: Vec<Action>,
     /// A folder the app should open in a new tab (taken by `App`).
     pub open_request: Option<PathBuf>,
+    /// The account of `gh` this repository uses; `None` for whichever is active.
+    pub login: Option<Login>,
     /// The app has a dialog of its own open (palette, settings): leave the keys to it.
     pub keys_blocked: bool,
     /// A long operation that just ended: (message, failed), for a notification (taken by `App`).
@@ -625,6 +628,7 @@ impl RepoTab {
             fs_pending: None,
             queued: Vec::new(),
             open_request: None,
+            login: None,
             keys_blocked: false,
             finished: None,
         };
@@ -699,10 +703,30 @@ impl RepoTab {
         let Some(forge) = self.forge else { return };
         self.prs_loaded = Some(Instant::now());
         let path = self.path.clone();
-        spawn(&self.tx, ctx, move || Msg::Prs(forge::list(&path, forge)));
+        let login = self.login.clone();
+        spawn(&self.tx, ctx, move || {
+            Msg::Prs(forge::list(&path, forge, login.as_ref()))
+        });
         if forge == Forge::GitHub {
             let path = self.path.clone();
-            spawn(&self.tx, ctx, move || Msg::PrChecks(forge::checks(&path)));
+            let login = self.login.clone();
+            spawn(&self.tx, ctx, move || {
+                Msg::PrChecks(forge::checks(&path, login.as_ref()))
+            });
+        }
+    }
+
+    /// The host its pull requests are on, when it's GitHub's.
+    pub fn github_host(&self) -> Option<String> {
+        self.forge.filter(|f| *f == Forge::GitHub)?;
+        forge::location(&self.default_url()).map(|(host, _)| host)
+    }
+
+    /// It uses another account of `gh` from now on: what the last one saw is asked for again.
+    pub fn github_account_changed(&mut self, ctx: &egui::Context) {
+        self.github.owners = None;
+        if self.forge == Some(Forge::GitHub) {
+            self.load_prs(ctx);
         }
     }
 
@@ -1183,7 +1207,7 @@ impl RepoTab {
         });
         let path = self.path.clone();
         let label = label.to_owned();
-        let creds = self.credentials.clone();
+        let sign_in = self.sign_in(ctx);
         spawn(&self.tx, ctx, move || {
             let mut result = Ok(String::new());
             let mut stashed = false;
@@ -1199,9 +1223,9 @@ impl RepoTab {
                 }
                 let args: Vec<&str> = op.iter().map(String::as_str).collect();
                 result = if quiet {
-                    git::run_quiet_with(Some(&path), &args, creds.as_ref())
+                    git::run_quiet_with(Some(&path), &args, sign_in.as_ref())
                 } else {
-                    git::run_with(Some(&path), &args, creds.as_ref())
+                    git::run_with(Some(&path), &args, sign_in.as_ref())
                 };
             }
             // The changes come back however it went; staged ones staged again when possible.
@@ -1571,6 +1595,7 @@ impl RepoTab {
         };
         self.avatars_hinted = true;
         let repo = self.path.clone();
+        let login = self.login.clone();
         let mut emails: Vec<String> = self.history.iter().map(|c| c.email.clone()).collect();
         emails.sort();
         emails.dedup();
@@ -1578,7 +1603,8 @@ impl RepoTab {
         std::thread::spawn(move || {
             match forge {
                 Forge::GitHub => {
-                    for (email, url) in forge::github_avatars(&repo, &host, &path) {
+                    let found = forge::github_avatars(&repo, login.as_ref(), &host, &path);
+                    for (email, url) in found {
                         crate::avatars::hint(&email, crate::avatars::Hint::Url(url));
                     }
                 }
@@ -1590,6 +1616,17 @@ impl RepoTab {
             }
             ctx.request_repaint();
         });
+    }
+
+    /// How this tab's git commands sign in over HTTPS: with what was typed, else as `gh`.
+    fn sign_in(&self, ctx: &egui::Context) -> Option<git::SignIn> {
+        match &self.credentials {
+            Some(typed) => Some(git::SignIn::Typed(typed.clone())),
+            None => {
+                let urls = self.remotes.iter().map(|r| r.url.as_str());
+                gh_account::sign_in(ctx, self.login.as_ref(), urls)
+            }
+        }
     }
 
     /// HTTPS credentials for this tab's git commands (from the clone that made it).
@@ -1604,6 +1641,13 @@ impl RepoTab {
             .find(|r| *r == "origin")
             .or_else(|| self.remotes.first().map(|r| r.name.as_str()))
             .map(str::to_owned)
+    }
+
+    /// The URL of the default remote, empty with none.
+    fn default_url(&self) -> String {
+        let name = self.default_remote();
+        let remote = self.remotes.iter().find(|r| Some(&r.name) == name.as_ref());
+        remote.map(|r| r.url.clone()).unwrap_or_default()
     }
 
     fn push(&mut self, ctx: &egui::Context) {
@@ -1688,6 +1732,7 @@ impl RepoTab {
         self.busy_op = Some(format!("Create {}", repo.path()));
         self.op_started = Some(Instant::now());
         let path = self.path.clone();
+        let login = self.login.clone();
         spawn(&self.tx, ctx, move || {
             let result = (|| {
                 // A name git won't take is found out before there is a repository.
@@ -1696,7 +1741,8 @@ impl RepoTab {
                     &["check-ref-format", &format!("refs/remotes/{remote}/x")],
                 )
                 .map_err(|_| format!("“{remote}” isn't a valid name for a remote"))?;
-                let url = forge::create_repo(&path, &repo.path(), &repo.description, repo.public)?;
+                let (name, about) = (repo.path(), &repo.description);
+                let url = forge::create_repo(&path, login.as_ref(), &name, about, repo.public)?;
                 git::run(Some(&path), &["remote", "add", &remote, &url])
                     .map_err(|e| format!("{url} was created, but not added as a remote: {e}"))?;
                 Ok(url)
@@ -1742,7 +1788,7 @@ impl RepoTab {
             return;
         };
         let push = ops(&[&["push", "-u", &remote, &branch]]);
-        let mut as_gh = forge::gh_credentials(&url);
+        let mut as_gh = forge::gh_credentials(&url, self.login.as_ref());
         as_gh.extend(push.iter().flatten().cloned());
         self.run_ops(
             &format!("Push {branch} to {remote}"),
@@ -2185,8 +2231,9 @@ impl RepoTab {
                 self.github.installed = installed;
                 if installed {
                     let path = self.path.clone();
+                    let login = self.login.clone();
                     spawn(&self.tx, ctx, move || {
-                        Msg::GithubOwners(forge::github_owners(&path))
+                        Msg::GithubOwners(forge::github_owners(&path, login.as_ref()))
                     });
                 }
             }
@@ -2225,15 +2272,17 @@ impl RepoTab {
                         self.record_undo(&label, kind);
                     }
                     Err(e) if git::is_auth_error(e) && !quiet => {
-                        // Typed credentials that were refused are forgotten.
-                        let refused = self.credentials.take().is_some();
                         self.status = Some((format!("{label}: sign-in needed"), true));
-                        let url = self
-                            .default_remote()
-                            .and_then(|r| self.remotes.iter().find(|x| x.name == r))
-                            .map(|r| r.url.clone())
-                            .unwrap_or_default();
-                        self.dialog = Some(Dialog::credentials(&url, refused));
+                        let url = self.default_url();
+                        // Typed credentials that were refused are forgotten.
+                        let note = match self.credentials.take() {
+                            Some(_) => Some(
+                                "Those credentials were refused. Check them and try again."
+                                    .to_owned(),
+                            ),
+                            None => gh_account::advice(ctx, self.login.as_ref(), &url, e),
+                        };
+                        self.dialog = Some(Dialog::credentials(&url, note));
                     }
                     Err(e) if e.contains(AUTOSTASH_CONFLICT) => {
                         self.focus_wip = true;
@@ -2265,7 +2314,19 @@ impl RepoTab {
                     }
                     Err(e) => {
                         self.focus_wip = e.contains("CONFLICT") || e.contains("could not apply");
-                        self.status = Some((format!("{label} failed: {e}"), true));
+                        let advice = match &self.credentials {
+                            Some(_) => None,
+                            None => {
+                                let url = self.default_url();
+                                gh_account::advice(ctx, self.login.as_ref(), &url, e)
+                            }
+                        };
+                        // Indented, git's own lines don't take the headline from the advice.
+                        let why = match advice {
+                            Some(advice) => format!("{advice}\n  {}", e.replace('\n', "\n  ")),
+                            None => e.clone(),
+                        };
+                        self.status = Some((format!("{label} failed: {why}"), true));
                         // A failed undo stays undoable.
                         match kind {
                             OpKind::Undo(entry) => self.undo_stack.push(entry),
@@ -2428,11 +2489,21 @@ impl RepoTab {
                 self.busy_op = Some(label.clone());
                 self.op_started = Some(Instant::now());
                 let path = self.path.clone();
+                let sign_in = self.sign_in(ctx);
+                let login = self.login.clone();
                 spawn(&self.tx, ctx, move || {
                     // Publish the branch first, so the forge can see it.
-                    let pushed = git::run(Some(&path), &["push", "-u", "origin", &branch]);
+                    let push = ["push", "-u", "origin", &branch];
+                    let pushed = git::run_with(Some(&path), &push, sign_in.as_ref());
                     let result = pushed.and_then(|_| {
-                        forge::create(&path, forge, &branch, &base, &title, &body, draft)
+                        let new = forge::NewPull {
+                            branch: &branch,
+                            base: &base,
+                            title: &title,
+                            body: &body,
+                            draft,
+                        };
+                        forge::create(&path, forge, login.as_ref(), &new)
                     });
                     Msg::OpDone {
                         label,

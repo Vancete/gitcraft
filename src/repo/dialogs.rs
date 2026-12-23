@@ -77,8 +77,8 @@ pub enum Dialog {
     /// Username and password / token for an HTTPS remote that asked for them.
     Credentials {
         url: String,
-        /// The last ones typed were refused.
-        refused: bool,
+        /// What was refused before asking, if anything.
+        note: Option<String>,
         username: String,
         password: String,
         focus: bool,
@@ -154,10 +154,11 @@ impl Dialog {
         self
     }
 
-    pub fn credentials(url: &str, refused: bool) -> Self {
+    /// `note`: what was refused before asking.
+    pub fn credentials(url: &str, note: Option<String>) -> Self {
         Dialog::Credentials {
             url: url.to_owned(),
-            refused,
+            note,
             username: String::new(),
             password: String::new(),
             focus: true,
@@ -699,7 +700,7 @@ impl RepoTab {
                         }
                     })
                 }
-                Dialog::Credentials { url, refused, username, password, focus } => {
+                Dialog::Credentials { url, note, username, password, focus } => {
                     let host = host_of(url);
                     title(
                         ui,
@@ -707,8 +708,8 @@ impl RepoTab {
                         "git needs a username and password for this remote. Most hosts want a personal access token as the password.",
                         &t,
                     );
-                    if *refused {
-                        ui.colored_label(t.danger, "Those credentials were refused. Check them and try again.");
+                    if let Some(note) = note {
+                        ui.colored_label(t.danger, note.as_str());
                         ui.add_space(6.0);
                     }
                     field(ui, username, "Username", focus);

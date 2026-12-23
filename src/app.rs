@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::askpass;
 use crate::code_theme::{self, CodeColors, SyntaxStyle};
+use crate::forge::Login;
+use crate::gh_account::{self, GhAccount, InFront};
 use crate::git;
 use crate::icons;
 use crate::repo::{BranchFilter, RepoTab};
@@ -46,6 +48,8 @@ struct Saved {
     tab_looks: BTreeMap<PathBuf, TabLook>,
     /// Branches hidden from or soloed in each repository's graph.
     branch_filters: BTreeMap<PathBuf, BranchFilter>,
+    /// Repositories with an account of `gh` of their own.
+    gh_logins: BTreeMap<PathBuf, Login>,
 }
 
 enum Tab {
@@ -90,6 +94,8 @@ pub struct App {
     skipped_version: String,
     tab_looks: BTreeMap<PathBuf, TabLook>,
     branch_filters: BTreeMap<PathBuf, BranchFilter>,
+    /// The repositories with an account of `gh` of their own.
+    gh_logins: BTreeMap<PathBuf, Login>,
     settings: Settings,
     manual_open: bool,
     palette: Option<Palette>,
@@ -97,6 +103,8 @@ pub struct App {
     tab_drag: Option<TabDrag>,
     /// A question from ssh on screen, with what is typed in answer.
     askpass: Option<(askpass::Request, String)>,
+    /// The pill with the account of `gh`.
+    gh_account: GhAccount,
     /// Tabs closed, latest last, with where they were: Ctrl+Shift+T opens them again.
     closed: Vec<(Closed, usize)>,
 }
@@ -180,6 +188,7 @@ impl App {
             toasts: Vec::new(),
             tab_drag: None,
             askpass: None,
+            gh_account: GhAccount::default(),
             closed: Vec::new(),
             error: None,
             was_focused: true,
@@ -192,8 +201,10 @@ impl App {
             skipped_version: saved.skipped_version,
             tab_looks: saved.tab_looks,
             branch_filters: saved.branch_filters,
+            gh_logins: saved.gh_logins,
         };
         app.apply_theme(ctx);
+        app.gh_account.refresh(ctx);
         if saved.settings.check_updates && git::now() - saved.update_checked > update::INTERVAL {
             let (tx, rx) = channel();
             let ctx2 = ctx.clone();
@@ -206,9 +217,8 @@ impl App {
         if app.git_version.is_ok() {
             for path in saved.open {
                 if path.is_dir() {
-                    let filter = app.branch_filters.get(&path).cloned().unwrap_or_default();
-                    app.tabs
-                        .push(Tab::Repo(Box::new(RepoTab::with_filter(path, filter, ctx))));
+                    let tab = app.repo_tab(path, ctx);
+                    app.tabs.push(tab);
                 }
             }
         }
@@ -222,6 +232,30 @@ impl App {
             app.open_repo(&path, ctx);
         }
         app
+    }
+
+    /// A tab for the repository at `path`, with what is remembered of it.
+    fn repo_tab(&self, path: PathBuf, ctx: &egui::Context) -> Tab {
+        let filter = self.branch_filters.get(&path).cloned().unwrap_or_default();
+        let login = self.gh_logins.get(&path).cloned();
+        let mut tab = RepoTab::with_filter(path, filter, ctx);
+        tab.login = login;
+        Tab::Repo(Box::new(tab))
+    }
+
+    /// Gives the active tab's repository an account of `gh` of its own, or none.
+    fn set_login(&mut self, login: Option<Login>, ctx: &egui::Context) {
+        let Some(Tab::Repo(repo)) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        match &login {
+            Some(login) => self.gh_logins.insert(repo.path.clone(), login.clone()),
+            None => self.gh_logins.remove(&repo.path),
+        };
+        if repo.login != login {
+            repo.login = login;
+            repo.github_account_changed(ctx);
+        }
     }
 
     /// Opens `path` as the start page's "Open" button does (for `examples/ui_shot.rs`).
@@ -251,8 +285,7 @@ impl App {
             self.active = i;
             return;
         }
-        let filter = self.branch_filters.get(&root).cloned().unwrap_or_default();
-        let tab = Tab::Repo(Box::new(RepoTab::with_filter(root, filter, ctx)));
+        let tab = self.repo_tab(root, ctx);
         if matches!(self.tabs.get(self.active), Some(Tab::Home)) {
             self.tabs[self.active] = tab;
         } else {
@@ -347,8 +380,7 @@ impl App {
                 if !path.is_dir() {
                     return self.reopen_tab(ctx);
                 }
-                let filter = self.branch_filters.get(&path).cloned().unwrap_or_default();
-                Tab::Repo(Box::new(RepoTab::with_filter(path, filter, ctx)))
+                self.repo_tab(path, ctx)
             }
         };
         // A lone start page gives its place up.
@@ -454,6 +486,7 @@ impl App {
         let mut restyle = None;
         let default_look = TabLook::default();
         let mut moved = None;
+        let mut login = None;
         ui.horizontal(|ui| {
             const GAP: f32 = 1.0;
             let window_buttons = window_controls::layout();
@@ -690,6 +723,14 @@ impl App {
                     ui.add_space(10.0);
                 }
                 ui.spacing_mut().item_spacing.x = 6.0;
+                let repo = match self.tabs.get(self.active) {
+                    Some(Tab::Repo(r)) => Some(InFront {
+                        host: r.github_host(),
+                        own: r.login.as_ref(),
+                    }),
+                    _ => None,
+                };
+                login = self.gh_account.ui(ui, repo);
                 if icons::bar_button(ui, "settings", "Settings").clicked() {
                     self.open_settings();
                 }
@@ -785,6 +826,9 @@ impl App {
                 }
             });
         });
+        if let Some(login) = login {
+            self.set_login(login.own(), ui.ctx());
+        }
         if let Some(i) = select {
             self.active = i;
         }
@@ -1040,12 +1084,16 @@ impl App {
                 username: form.username.trim().to_owned(),
                 password: form.password.clone(),
             });
+            let sign_in = match creds {
+                Some(creds) => Some(git::SignIn::Typed(creds)),
+                None => gh_account::sign_in(ctx, None, std::iter::once(url.as_str())),
+            };
             self.clone_parent = Some(PathBuf::from(form.parent.trim()));
             let (tx, rx) = channel();
             let ctx2 = ctx.clone();
             let dest2 = dest.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(git::clone(&url, &dest2, creds.as_ref()));
+                let _ = tx.send(git::clone(&url, &dest2, sign_in.as_ref()));
                 ctx2.request_repaint();
             });
             self.cloning = Some((dest, rx));
@@ -1068,6 +1116,30 @@ impl App {
             {
                 self.update = Some(release);
             }
+        }
+    }
+
+    fn poll_gh_account(&mut self, ctx: &egui::Context) {
+        let Some(news) = self.gh_account.poll(ctx) else {
+            return;
+        };
+        for tab in &mut self.tabs {
+            let Tab::Repo(r) = tab else { continue };
+            // One signed out of gh since it was chosen leaves its repositories to the active one.
+            let login = self.gh_logins.get(&r.path);
+            let login = login.filter(|l| self.gh_account.has(l)).cloned();
+            // Another account may see other pull requests.
+            if r.login != login || (news.active_changed && login.is_none()) {
+                r.login = login;
+                r.github_account_changed(ctx);
+            }
+        }
+        if let Some(e) = news.failed {
+            self.toasts.push(Toast {
+                text: format!("gh didn't switch accounts: {e}"),
+                error: true,
+                until: std::time::Instant::now() + std::time::Duration::from_secs(6),
+            });
         }
     }
 
@@ -1098,7 +1170,8 @@ impl App {
                     form.error = Some(if form.auth {
                         "Those credentials were refused.".to_owned()
                     } else {
-                        "This repository needs you to sign in.".to_owned()
+                        gh_account::advice(ctx, None, form.url.trim(), &e)
+                            .unwrap_or_else(|| "This repository needs you to sign in.".to_owned())
                     });
                     form.auth = true;
                     form.password.clear();
@@ -1106,7 +1179,14 @@ impl App {
                 }
                 None => self.error = Some(format!("Clone failed: {e}")),
             },
-            Err(e) => self.error = Some(format!("Clone failed: {e}")),
+            Err(e) => {
+                let form = self.cloning_form.as_ref().filter(|f| !f.auth);
+                let advice = form.and_then(|f| gh_account::advice(ctx, None, f.url.trim(), &e));
+                self.error = Some(match advice {
+                    Some(advice) => format!("Clone failed: {advice}\n{e}"),
+                    None => format!("Clone failed: {e}"),
+                });
+            }
         }
         self.cloning_form = None;
     }
@@ -1164,6 +1244,7 @@ impl eframe::App for App {
         }
         self.poll_clone(&ctx);
         self.poll_update();
+        self.poll_gh_account(&ctx);
 
         // Shortcuts.
         // A focused text field or the terminal keeps these keys for itself.
@@ -1205,6 +1286,9 @@ impl eframe::App for App {
         // Coming back to the window (e.g. after using git elsewhere) refreshes the open repo.
         let regained = focused && !self.was_focused;
         self.was_focused = focused;
+        if regained {
+            self.gh_account.refresh(&ctx);
+        }
         if let Some(Tab::Repo(r)) = self.tabs.get_mut(self.active)
             && ((refresh && !modal_open) || regained)
         {
@@ -1243,7 +1327,17 @@ impl eframe::App for App {
                 repo.ui(ui);
                 // A worktree asked to be opened in its own tab.
                 if let Some(path) = repo.open_request.take() {
+                    let login = repo.login.clone();
+                    let open = self.tabs.len();
                     self.open_repo(&path, &ctx);
+                    // A worktree goes with its repository's account unless it has another.
+                    if let Some(Tab::Repo(opened)) = self.tabs.get(self.active)
+                        && self.tabs.len() > open
+                        && login.is_some()
+                        && !self.gh_logins.contains_key(&opened.path)
+                    {
+                        self.set_login(login, &ctx);
+                    }
                 }
             }
             Some(Tab::Settings) => {
@@ -1322,6 +1416,7 @@ impl eframe::App for App {
             skipped_version: self.skipped_version.clone(),
             tab_looks: self.tab_looks.clone(),
             branch_filters: self.branch_filters.clone(),
+            gh_logins: self.gh_logins.clone(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &saved);
     }
@@ -1903,21 +1998,25 @@ mod tests {
     }
 
     #[test]
-    fn tab_looks_survive_a_restart() {
+    fn what_tabs_were_given_survives_a_restart() {
         let look = TabLook {
             icon: Some("rocket".to_owned()),
             color: TabColor::Purple,
         };
         let mut saved = Saved::default();
         saved.tab_looks.insert("C:/code/app".into(), look.clone());
+        let login = crate::forge::Login {
+            host: "github.com".to_owned(),
+            login: "ana".to_owned(),
+        };
+        saved.gh_logins.insert("C:/code/app".into(), login.clone());
         let mut storage = Memory::default();
         eframe::set_value(&mut storage, eframe::APP_KEY, &saved);
         let back: Option<Saved> = eframe::get_value(&storage, eframe::APP_KEY);
-        assert!(
-            back.is_some_and(
-                |b| b.tab_looks.get(std::path::Path::new("C:/code/app")) == Some(&look)
-            )
-        );
+        let path = std::path::Path::new("C:/code/app");
+        assert!(back.is_some_and(|b| {
+            b.tab_looks.get(path) == Some(&look) && b.gh_logins.get(path) == Some(&login)
+        }));
     }
 
     #[test]

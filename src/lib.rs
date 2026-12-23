@@ -6,6 +6,7 @@ mod avatars;
 mod code_theme;
 mod desktop_entry;
 mod forge;
+mod gh_account;
 mod git;
 mod graph;
 mod icons;

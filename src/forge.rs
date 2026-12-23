@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
-use crate::git::{Branch, Refs, Remote};
+use serde::{Deserialize, Serialize};
+
+use crate::git::{self, Branch, Refs, Remote};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Forge {
@@ -265,8 +267,50 @@ fn sibling_url(url: &str, path: &str) -> Option<String> {
     Some(format!("{before}{path}{after}"))
 }
 
+/// One of the accounts of `gh`, by name, to use whichever is the active one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Login {
+    pub host: String,
+    pub login: String,
+}
+
+impl Login {
+    /// Made of what hosts and logins are made of, so nothing in it means anything to a shell.
+    pub fn is_plain(&self) -> bool {
+        let plain = |s: &str| {
+            let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':');
+            !s.is_empty() && !s.starts_with('-') && s.chars().all(ok)
+        };
+        plain(&self.host) && plain(&self.login)
+    }
+
+    /// The variable `gh` takes this host's token from.
+    fn token_variable(&self) -> &'static str {
+        if self.host == "github.com" || self.host.ends_with(".ghe.com") {
+            "GH_TOKEN"
+        } else {
+            "GH_ENTERPRISE_TOKEN"
+        }
+    }
+}
+
 fn tool(forge: Forge, repo: &Path, args: &[&str]) -> Result<String, String> {
+    tool_as(forge, repo, None, args)
+}
+
+/// [`tool`], as `login` when it's `gh` and there is one, whichever account is active.
+fn tool_as(
+    forge: Forge,
+    repo: &Path,
+    login: Option<&Login>,
+    args: &[&str],
+) -> Result<String, String> {
     let mut cmd = Command::new(forge.tool());
+    if let (Forge::GitHub, Some(l)) = (forge, login) {
+        let of = ["--hostname", &l.host, "--user", &l.login];
+        let token = tool(forge, repo, &[&["auth", "token"], &of[..]].concat())?;
+        cmd.env(l.token_variable(), token.trim());
+    }
     cmd.current_dir(repo).args(args);
     cmd.env("GH_PROMPT_DISABLED", "1").env("NO_PROMPT", "1");
     crate::shell_path::apply(&mut cmd);
@@ -289,11 +333,12 @@ fn tool(forge: Forge, repo: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-pub fn list(repo: &Path, forge: Forge) -> Result<Vec<PullRequest>, String> {
+pub fn list(repo: &Path, forge: Forge, login: Option<&Login>) -> Result<Vec<PullRequest>, String> {
     let out = match forge {
-        Forge::GitHub => tool(
+        Forge::GitHub => tool_as(
             forge,
             repo,
+            login,
             &[
                 "pr",
                 "list",
@@ -313,12 +358,12 @@ pub fn list(repo: &Path, forge: Forge) -> Result<Vec<PullRequest>, String> {
 
 /// The checks of the open pull requests that have any (GitHub), by number. Apart from [`list`],
 /// that doesn't have to wait for them: with many pull requests they take GitHub some seconds.
-pub fn checks(repo: &Path) -> Result<HashMap<u64, Checks>, String> {
+pub fn checks(repo: &Path, login: Option<&Login>) -> Result<HashMap<u64, Checks>, String> {
     let fields = "number,statusCheckRollup";
     let list = ["pr", "list", "--state", "open", "--limit", "100", "--json"];
     let mut args = list.to_vec();
     args.push(fields);
-    parse_checks(&tool(Forge::GitHub, repo, &args)?)
+    parse_checks(&tool_as(Forge::GitHub, repo, login, &args)?)
 }
 
 fn parse_checks(json: &str) -> Result<HashMap<u64, Checks>, String> {
@@ -416,16 +461,29 @@ fn parse(forge: Forge, json: &str) -> Result<Vec<PullRequest>, String> {
         .collect())
 }
 
-/// Opens a pull request from `branch` into `base`; returns what the tool printed (its URL).
+/// A pull request to open, from `branch` into `base`.
+pub struct NewPull<'a> {
+    pub branch: &'a str,
+    pub base: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub draft: bool,
+}
+
+/// Opens a pull request; returns what the tool printed (its URL).
 pub fn create(
     repo: &Path,
     forge: Forge,
-    branch: &str,
-    base: &str,
-    title: &str,
-    body: &str,
-    draft: bool,
+    login: Option<&Login>,
+    new: &NewPull,
 ) -> Result<String, String> {
+    let NewPull {
+        branch,
+        base,
+        title,
+        body,
+        draft,
+    } = *new;
     let mut args: Vec<&str> = match forge {
         Forge::GitHub => vec![
             "pr", "create", "--head", branch, "--base", base, "--title", title, "--body", body,
@@ -447,7 +505,124 @@ pub fn create(
     if draft {
         args.push("--draft");
     }
-    tool(forge, repo, &args).map(|out| out.trim().to_owned())
+    tool_as(forge, repo, login, &args).map(|out| out.trim().to_owned())
+}
+
+/// An account `gh` is signed in to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub host: String,
+    pub login: String,
+    /// The one `gh` uses on its host.
+    pub active: bool,
+    /// Why `gh` couldn't sign in with it just now: revoked, no connection…
+    pub error: Option<String>,
+}
+
+impl Account {
+    pub fn login(&self) -> Login {
+        Login {
+            host: self.host.clone(),
+            login: self.login.clone(),
+        }
+    }
+
+    pub fn is(&self, login: &Login) -> bool {
+        self.host == login.host && self.login == login.login
+    }
+
+    /// Whether git can sign in with it. With no connection there's no telling, so it can.
+    pub fn usable(&self) -> bool {
+        let refused = |e: &String| e.contains("401") || e.starts_with("Failed to log in");
+        !self.error.as_ref().is_some_and(refused)
+    }
+
+    /// Whether `url`, a remote's, says to sign in to this account's host as someone else.
+    pub fn overruled_by(&self, url: &str) -> bool {
+        let named = || {
+            let (authority, _) = url.trim().strip_prefix("https://")?.split_once('/')?;
+            let (user, host) = authority.rsplit_once('@')?;
+            let user = user.split(':').next().unwrap_or(user);
+            Some(host.eq_ignore_ascii_case(&self.host) && !user.eq_ignore_ascii_case(&self.login))
+        };
+        named() == Some(true)
+    }
+}
+
+/// The accounts `gh` has; none when it isn't installed.
+pub fn accounts() -> Vec<Account> {
+    let status = |args: &[&str]| tool(Forge::GitHub, Path::new("."), args);
+    match status(&["auth", "status", "--json", "hosts"]) {
+        Ok(json) => parse_accounts(&json),
+        // An older gh only says it in words, as an error when an account has a problem.
+        Err(_) => match status(&["auth", "status"]) {
+            Ok(text) | Err(text) => parse_accounts_text(&text),
+        },
+    }
+}
+
+/// Makes `gh` use another of its accounts on that host, in the terminal too.
+pub fn switch_account(host: &str, login: &str) -> Result<(), String> {
+    let args = ["auth", "switch", "--hostname", host, "--user", login];
+    tool(Forge::GitHub, Path::new("."), &args).map(|_| ())
+}
+
+fn parse_accounts(json: &str) -> Vec<Account> {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let hosts = value.get("hosts").and_then(|h| h.as_object());
+    let mut out: Vec<Account> = Vec::new();
+    for account in hosts.into_iter().flat_map(|h| h.values()) {
+        for account in account.as_array().into_iter().flatten() {
+            let s = |key: &str| account.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+            let (Some(host), Some(login)) = (s("host"), s("login")) else {
+                continue;
+            };
+            // A token in the environment may be of nobody known, or of an account listed too.
+            let listed = out.iter().any(|a| a.host == host && a.login == login);
+            if login.is_empty() || listed {
+                continue;
+            }
+            out.push(Account {
+                host,
+                login,
+                active: account.get("active").and_then(|a| a.as_bool()) == Some(true),
+                error: s("error").filter(|e| !e.is_empty()),
+            });
+        }
+    }
+    out
+}
+
+/// From lines such as `✓ Logged in to github.com account ana (keyring)`, each followed by
+/// `- Active account: true` when there can be several.
+fn parse_accounts_text(text: &str) -> Vec<Account> {
+    let mut out: Vec<Account> = Vec::new();
+    for line in text.lines() {
+        if let Some((_, active)) = line.split_once("Active account: ") {
+            if let Some(last) = out.last_mut() {
+                last.active = active.trim() == "true";
+            }
+            continue;
+        }
+        let (failed, rest) = match (
+            line.split_once("Logged in to "),
+            line.split_once("log in to "),
+        ) {
+            (Some((_, rest)), _) => (false, rest),
+            (_, Some((_, rest))) => (true, rest),
+            _ => continue,
+        };
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        if let [host, "account" | "as", login, ..] = words[..] {
+            out.push(Account {
+                host: host.to_owned(),
+                login: login.to_owned(),
+                active: true,
+                error: failed.then(|| line.trim().trim_start_matches("X ").to_owned()),
+            });
+        }
+    }
+    out
 }
 
 /// Whether `gh` is installed: without it, creating repositories isn't offered.
@@ -457,8 +632,8 @@ pub fn gh_installed(repo: &Path) -> bool {
 
 /// Who a new GitHub repository can belong to: the account `gh` is signed in to, then its
 /// organizations.
-pub fn github_owners(repo: &Path) -> Result<Vec<String>, String> {
-    let gh = |args: &[&str]| tool(Forge::GitHub, repo, args);
+pub fn github_owners(repo: &Path, login: Option<&Login>) -> Result<Vec<String>, String> {
+    let gh = |args: &[&str]| tool_as(Forge::GitHub, repo, login, args);
     let mut owners = lines(&gh(&["api", "user", "--jq", ".login"]).map_err(|e| {
         if e.contains("gh auth login") {
             "gh isn't signed in to GitHub. Run “gh auth login” in a terminal, then open this again."
@@ -486,6 +661,7 @@ fn lines(out: &str) -> Vec<String> {
 /// remote, over the protocol `gh` is set to use for git.
 pub fn create_repo(
     repo: &Path,
+    login: Option<&Login>,
     path: &str,
     description: &str,
     public: bool,
@@ -495,7 +671,7 @@ pub fn create_repo(
     if !description.is_empty() {
         args.extend(["--description", description]);
     }
-    let out = tool(Forge::GitHub, repo, &args)?;
+    let out = tool_as(Forge::GitHub, repo, login, &args)?;
     let (host, path) = out
         .split_whitespace()
         .rfind(|w| w.starts_with("https://"))
@@ -518,19 +694,14 @@ fn remote_url(host: &str, path: &str, ssh: bool) -> String {
     }
 }
 
-/// Arguments that make one git command sign in to `url`'s host as `gh` does, whatever
-/// credential helper is set: the first push to a repository `gh` has just created. None for ssh.
-pub fn gh_credentials(url: &str) -> Vec<String> {
+/// Arguments that make one git command sign in to `url`'s host as `gh` does (as `login` if it's
+/// for that host), whatever credential helper is set: the first push to a repository `gh` has
+/// just created. None for ssh.
+pub fn gh_credentials(url: &str, login: Option<&Login>) -> Vec<String> {
     match location(url) {
         Some((host, _)) if url.starts_with("https://") => {
-            let key = format!("credential.https://{host}.helper");
-            // The empty one drops the helpers configured before it.
-            vec![
-                "-c".to_owned(),
-                format!("{key}="),
-                "-c".to_owned(),
-                format!("{key}=!gh auth git-credential"),
-            ]
+            let login = login.filter(|l| l.host == host && l.is_plain());
+            git::gh_sign_in(&host, login.map(|l| l.login.as_str()))
         }
         _ => Vec::new(),
     }
@@ -571,13 +742,18 @@ pub fn location(url: &str) -> Option<(String, String)> {
 /// GitHub accounts' avatars by commit email, from the repository's latest commits (the API ties
 /// each commit to the account its email belongs to). Through `gh` when it's installed (private
 /// repositories, higher limits), else GitHub's public API.
-pub fn github_avatars(repo: &Path, host: &str, path: &str) -> HashMap<String, String> {
+pub fn github_avatars(
+    repo: &Path,
+    login: Option<&Login>,
+    host: &str,
+    path: &str,
+) -> HashMap<String, String> {
     let endpoint = format!("repos/{path}/commits?per_page=100");
     let mut args = vec!["api", endpoint.as_str()];
     if host != "github.com" {
         args.extend(["--hostname", host]);
     }
-    let json = tool(Forge::GitHub, repo, &args).or_else(|e| {
+    let json = tool_as(Forge::GitHub, repo, login, &args).or_else(|e| {
         if host != "github.com" {
             return Err(e);
         }
@@ -641,15 +817,99 @@ mod tests {
         let ssh = remote_url("github.com", "owner/repo", true);
         assert_eq!(ssh, "git@github.com:owner/repo.git");
         assert_eq!(
-            gh_credentials(&https),
+            gh_credentials(&https, None),
             [
+                "-c",
+                "credential.https://github.com.username=",
                 "-c",
                 "credential.https://github.com.helper=",
                 "-c",
                 "credential.https://github.com.helper=!gh auth git-credential",
             ]
         );
-        assert!(gh_credentials(&ssh).is_empty());
+        assert!(gh_credentials(&ssh, None).is_empty());
+
+        let login = |host: &str, login: &str| Login {
+            host: host.to_owned(),
+            login: login.to_owned(),
+        };
+        let ana = login("github.com", "ana-work");
+        let helper = |l: &Login| gh_credentials(&https, Some(l)).pop().unwrap_or_default();
+        assert!(helper(&ana).contains("gh auth token --hostname github.com --user ana-work)"));
+        // Another host's, or something no login is, isn't passed on.
+        for other in [
+            login("ghe.example.com", "ana"),
+            login("github.com", "ana;ls"),
+        ] {
+            assert!(helper(&other).ends_with("!gh auth git-credential"));
+        }
+        assert!(ana.is_plain() && !login("github.com", "-h").is_plain());
+        assert_eq!(ana.token_variable(), "GH_TOKEN");
+        let work = login("ghe.example.com", "ana");
+        assert_eq!(work.token_variable(), "GH_ENTERPRISE_TOKEN");
+    }
+
+    #[test]
+    fn accounts_of_gh() {
+        let json = r#"{"hosts": {
+            "ghe.example.com": [{"state": "error", "error": "timeout", "active": true,
+                "host": "ghe.example.com", "login": "ana_corp"}],
+            "github.com": [
+                {"state": "error", "error": "401", "active": true, "host": "github.com", "login": ""},
+                {"state": "success", "active": true, "host": "github.com", "login": "ana"},
+                {"state": "success", "active": false, "host": "github.com", "login": "ana"},
+                {"state": "success", "active": false, "host": "github.com", "login": "ana-work"}]}}"#;
+        let found = parse_accounts(json);
+        let brief: Vec<_> = found
+            .iter()
+            .map(|a| (a.login.as_str(), a.active, a.error.is_some()))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                ("ana_corp", true, true),
+                ("ana", true, false),
+                ("ana-work", false, false)
+            ]
+        );
+        assert!(parse_accounts(r#"{"hosts":{}}"#).is_empty());
+
+        let text = "github.com
+  ✓ Logged in to github.com account ana (keyring)
+  - Active account: true
+  - Git operations protocol: https
+  X Failed to log in to github.com account ana-work (keyring)
+  - Active account: false
+  X Failed to log in to github.com using token (GH_TOKEN)";
+        let found = parse_accounts_text(text);
+        assert_eq!(found.len(), 2);
+        assert!(found[0].active && found[0].error.is_none());
+        assert!(!found[1].active && found[1].error.is_some());
+        assert!(found[0].usable() && !found[1].usable());
+        let older = parse_accounts_text("  ✓ Logged in to github.com as ana (oauth_token)");
+        assert_eq!((older[0].login.as_str(), older[0].active), ("ana", true));
+        assert!(
+            parse_accounts_text(
+                "You are not logged into any GitHub hosts. To log in, run: gh auth login"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_user_in_the_url_goes_before_the_account_of_gh() {
+        let ana = Account {
+            host: "github.com".to_owned(),
+            login: "ana".to_owned(),
+            active: true,
+            error: None,
+        };
+        assert!(!ana.overruled_by("https://github.com/owner/repo"));
+        assert!(!ana.overruled_by("https://Ana@github.com/owner/repo"));
+        assert!(!ana.overruled_by("https://bo@gitlab.com/owner/repo"));
+        assert!(!ana.overruled_by("git@github.com:owner/repo"));
+        assert!(ana.overruled_by("https://bo@github.com/owner/repo"));
+        assert!(ana.overruled_by("https://bo:token@GitHub.com/owner/repo"));
     }
 
     #[test]
