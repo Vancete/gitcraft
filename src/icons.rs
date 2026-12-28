@@ -56,6 +56,8 @@ const SOURCES: &[(&str, &str)] = icons![
     "laptop",
     "list",
     "log-in",
+    "logo-head",
+    "logo-lane",
     "minus",
     "package",
     "palette",
@@ -90,6 +92,21 @@ fn white_icons() -> &'static HashMap<&'static str, Arc<[u8]>> {
             })
             .collect()
     })
+}
+
+/// The faint shadow under buttons and inputs that lifts them off the page.
+pub fn control_shadow(ui: &Ui, rect: Rect, radius: CornerRadius) {
+    ui.painter()
+        .add(control_shadow_style().as_shape(rect, radius));
+}
+
+fn control_shadow_style() -> egui::Shadow {
+    egui::Shadow {
+        offset: [0, 1],
+        blur: 3,
+        spread: 0,
+        color: Color32::from_black_alpha(18),
+    }
 }
 
 /// Opacity of a translucent layer (hover, pressed, tag fill) painted over a surface.
@@ -144,7 +161,7 @@ pub fn bar_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
 }
 
 /// The kind of a painted [`button`]: which colours it takes. One per view at most for
-/// `Primary` — orange means "the main action".
+/// `Primary` — the accent means "the main action".
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
     /// `card` fill, 1 px `field_border`, `text`.
@@ -263,19 +280,23 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
     let (text_color, icon_color) = if enabled {
         (text_color, icon_color)
     } else {
-        (faded(t.text_faint, 0.5), faded(t.text_faint, 0.5))
+        // A disabled control is itself at half strength, never another colour.
+        // On a solid fill the label stays strong enough to read.
+        let amount = if kind == ButtonKind::Primary {
+            0.9
+        } else {
+            0.5
+        };
+        (
+            text_color.gamma_multiply(amount),
+            icon_color.gamma_multiply(amount),
+        )
     };
     // A Neutral label with an icon (Pull, the branch switcher) is medium; Primary and
     // Danger are always semibold, as is a chevron label.
     let font = match kind {
         ButtonKind::Primary | ButtonKind::Danger => theme::semibold(13.0),
-        ButtonKind::Neutral | ButtonKind::Ghost => {
-            if icon.is_some() && !chevron {
-                theme::medium(13.0)
-            } else {
-                theme::semibold(13.0)
-            }
-        }
+        ButtonKind::Neutral | ButtonKind::Ghost => theme::medium(13.0),
     };
     let galley = if label.is_empty() {
         None
@@ -300,19 +321,18 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
     let badge_width = badge_galley
         .as_ref()
         .map_or(0.0, |g| GAP + (g.size().x + 8.0).max(BADGE));
-    let width = min_width.unwrap_or(0.0).max(
-        PAD + icon.map_or(0.0, |_| ICON + GAP)
-            + galley.as_ref().map_or(0.0, |g| g.size().x)
-            + if chevron { GAP + 12.0 } else { 0.0 }
-            + badge_width
-            + PAD,
-    );
+    let content = icon.map_or(0.0, |_| ICON + GAP)
+        + galley.as_ref().map_or(0.0, |g| g.size().x)
+        + if chevron { GAP + 12.0 } else { 0.0 }
+        + badge_width;
+    let width = min_width.unwrap_or(0.0).max(PAD + content + PAD);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let radius = CornerRadius::same(t.radius as u8);
     match kind {
         ButtonKind::Neutral => {
             // `hover` is translucent, so paint it over the `card` fill rather than
             // using it as the fill itself.
+            control_shadow(ui, rect, radius);
             ui.painter().rect_filled(rect, radius, t.card);
             if resp.is_pointer_button_down_on() {
                 ui.painter().rect_filled(rect, radius, faded(t.hover, 0.6));
@@ -330,7 +350,9 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
             ui.painter().rect_filled(
                 rect,
                 radius,
-                if enabled && resp.hovered() {
+                if !enabled {
+                    t.accent.gamma_multiply(0.5)
+                } else if resp.hovered() {
                     t.accent_hover
                 } else {
                     t.accent
@@ -358,7 +380,8 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
         }
     }
     let y = rect.center().y;
-    let mut x = rect.left() + PAD;
+    // Centred, so a full-width button reads as a button.
+    let mut x = rect.center().x - content / 2.0;
     if let Some(name) = icon {
         paint(
             ui,
@@ -430,47 +453,54 @@ pub fn ghost_icon(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, enabled:
     resp.on_hover_text(tooltip)
 }
 
-/// A tab strip: each label in `text_dim`, the selected one in `text` with an
-/// `accent` underline. 32 high, for settings and the like; the underline
-/// replaces an accent-filled segment so the strip stays quiet. Returns the
-/// selected index. `dialog` picks the 32-high settings height.
-pub fn tab_bar(ui: &mut Ui, labels: &[&str], selected: usize, dialog: bool) -> usize {
+/// A single-line text field, 28 high and `width` wide (see [`field_frame`]).
+pub fn input(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
     let t = Tokens::get(ui.ctx());
-    let height = button_height(dialog);
-    let mut out = selected;
-    ui.horizontal(|ui| {
-        for (i, label) in labels.iter().enumerate() {
-            let galley =
-                ui.painter()
-                    .layout_no_wrap((*label).to_owned(), theme::medium(13.0), t.text);
-            let (rect, resp) =
-                ui.allocate_exact_size(vec2(galley.size().x + 16.0, height), Sense::click());
-            if resp.clicked() {
-                out = i;
-            }
-            let color = if i == selected || resp.hovered() {
-                t.text
+    let id = ui.next_auto_id();
+    let edit = egui::TextEdit::singleline(text)
+        .id(id)
+        .hint_text(egui::RichText::new(hint).color(t.text_faint))
+        .font(egui::FontId::proportional(13.0))
+        .vertical_align(egui::Align::Center)
+        .desired_width(width)
+        .frame(field_frame(ui, id));
+    ui.add(edit)
+}
+
+/// Adds any other text field with the corners every field has. Its own margin, id and size
+/// stay as they are.
+pub fn field(edit: egui::TextEdit<'_>, ui: &mut Ui) -> Response {
+    let radius = CornerRadius::same(Tokens::get(ui.ctx()).radius as u8);
+    let style = ui.style().clone();
+    let w = &mut ui.visuals_mut().widgets;
+    for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.corner_radius = radius;
+    }
+    let resp = ui.add(edit);
+    ui.set_style(style);
+    resp
+}
+
+/// The frame of a text field: `field` with a border that turns `accent_ink` while the field
+/// `id` has focus. Its margin is the text's inset; one line of text comes to 28 high.
+pub fn field_frame(ui: &Ui, id: egui::Id) -> egui::Frame {
+    let t = Tokens::get(ui.ctx());
+    let focused = ui.memory(|mem| mem.has_focus(id));
+    let line = ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(13.0)));
+    let pad = ((28.0 - line) / 2.0 - 1.0).max(0.0).round() as i8;
+    egui::Frame::new()
+        .fill(t.field)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if focused {
+                t.accent_ink
             } else {
-                t.text_dim
-            };
-            ui.painter().galley(
-                pos2(
-                    rect.center().x - galley.size().x / 2.0,
-                    rect.center().y - galley.size().y / 2.0,
-                ),
-                galley,
-                color,
-            );
-            if i == selected {
-                ui.painter().hline(
-                    rect.x_range().shrink(2.0),
-                    rect.bottom(),
-                    egui::Stroke::new(2.0, t.accent),
-                );
-            }
-        }
-    });
-    out
+                t.field_border
+            },
+        ))
+        .corner_radius(CornerRadius::same(t.radius as u8))
+        .shadow(control_shadow_style())
+        .inner_margin(egui::Margin::symmetric(9, pad))
 }
 
 /// A 32×16 pill switch: `text_faint` at 30 % with a 12 px knob, `accent` when on.
@@ -495,12 +525,12 @@ pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
     };
     ui.painter().rect_filled(pill, 8.0, fill);
     let knob_x = if *on {
-        pill.right() - 8.0 - KNOB / 2.0
+        pill.right() - 2.0 - KNOB / 2.0
     } else {
-        pill.left() + 8.0 + KNOB / 2.0
+        pill.left() + 2.0 + KNOB / 2.0
     };
     ui.painter()
-        .circle_filled(pos2(knob_x, pill.center().y), KNOB / 2.0, t.card);
+        .circle_filled(pos2(knob_x, pill.center().y), KNOB / 2.0, Color32::WHITE);
     resp
 }
 
@@ -773,6 +803,18 @@ mod tests {
             ));
         });
         assert_eq!(got, Some(1));
+    }
+
+    #[test]
+    fn input_renders_and_keeps_its_text() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut text = String::from("main");
+        frame(&ctx, |ui| {
+            let r = input(ui, &mut text, "Filter…", 200.0);
+            assert!((r.rect.height() - 28.0).abs() <= 1.0, "{}", r.rect.height());
+        });
+        assert_eq!(text, "main");
     }
 
     #[test]

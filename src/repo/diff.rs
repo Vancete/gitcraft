@@ -747,11 +747,14 @@ impl RepoTab {
                 // Lines picked bring their buttons, with no room left for the origin.
                 if !(partial && chosen > 0) {
                     ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(&origin)
-                            .color(t.text_faint)
-                            .font(theme::medium(12.0)),
-                    );
+                    let font = egui::FontId::proportional(12.0);
+                    let origin = ui
+                        .painter()
+                        .layout_no_wrap(origin.clone(), font, t.text_faint);
+                    // Only where it fits: the file's name comes first.
+                    if ui.available_width() > origin.size().x + 8.0 {
+                        ui.label(origin);
+                    }
                 }
                 ui.add_space(8.0);
             });

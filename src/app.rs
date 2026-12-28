@@ -512,9 +512,9 @@ impl App {
                         Tab::Settings => "Settings".to_owned(),
                     };
                     let font = if active {
-                        theme::medium(12.5)
+                        theme::medium(13.0)
                     } else {
-                        egui::FontId::proportional(12.5)
+                        egui::FontId::proportional(13.0)
                     };
                     let color = if active { t.text } else { t.text_dim };
                     let galley = ui.painter().layout_no_wrap(title, font, color);
@@ -734,47 +734,6 @@ impl App {
                     _ => None,
                 };
                 login = self.gh_account.ui(ui, repo);
-                // "Search or run…": an input-shaped button, 220 wide, that opens the palette.
-                let (search_rect, search_resp) =
-                    ui.allocate_exact_size(vec2(220.0, 28.0), Sense::click());
-                let search_radius = CornerRadius::same(t.radius as u8);
-                if search_resp.hovered() {
-                    ui.painter()
-                        .rect_filled(search_rect, search_radius, t.hover);
-                }
-                ui.painter().rect_stroke(
-                    search_rect,
-                    search_radius,
-                    Stroke::new(1.0, t.field_border),
-                    egui::StrokeKind::Inside,
-                );
-                icons::paint(
-                    ui,
-                    Rect::from_center_size(
-                        pos2(search_rect.left() + 14.0, search_rect.center().y),
-                        vec2(14.0, 14.0),
-                    ),
-                    "search",
-                    14.0,
-                    t.text_faint,
-                );
-                ui.painter().text(
-                    pos2(search_rect.left() + 30.0, search_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "Search or run…",
-                    theme::medium(13.0),
-                    t.text_faint,
-                );
-                ui.painter().text(
-                    pos2(search_rect.right() - 12.0, search_rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    "Ctrl+P",
-                    theme::medium(11.0),
-                    t.text_faint,
-                );
-                if search_resp.clicked() {
-                    self.open_palette(String::new());
-                }
                 // Settings: one menu with Settings, Appearance and the manual (F1).
                 let settings_resp = icons::bar_button(ui, "settings", "Settings");
                 egui::Popup::menu(&settings_resp)
@@ -822,6 +781,40 @@ impl App {
                             self.manual_open = true;
                         }
                     });
+                // "Search or run…": an input-shaped button, 220 wide, that opens the palette.
+                let (search_rect, search_resp) =
+                    ui.allocate_exact_size(vec2(240.0, 28.0), Sense::click());
+                let search_radius = CornerRadius::same(t.radius as u8);
+                let well = if search_resp.hovered() { 0.09 } else { 0.05 };
+                ui.painter()
+                    .rect_filled(search_rect, search_radius, icons::faded(t.text, well));
+                icons::paint(
+                    ui,
+                    Rect::from_center_size(
+                        pos2(search_rect.left() + 14.0, search_rect.center().y),
+                        vec2(14.0, 14.0),
+                    ),
+                    "search",
+                    14.0,
+                    t.text_faint,
+                );
+                ui.painter().text(
+                    pos2(search_rect.left() + 30.0, search_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    "Search or run…",
+                    egui::FontId::proportional(13.0),
+                    t.text_dim,
+                );
+                ui.painter().text(
+                    pos2(search_rect.right() - 12.0, search_rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    "Ctrl+P",
+                    theme::medium(11.0),
+                    t.text_faint,
+                );
+                if search_resp.clicked() {
+                    self.open_palette(String::new());
+                }
                 // A newer release: first in the row, before the icons.
                 if let Some(release) = self.update.clone() {
                     ui.add_space(4.0);
@@ -829,7 +822,7 @@ impl App {
                         egui::Button::new(
                             RichText::new(format!("v{} available", release.version))
                                 .color(t.accent_text)
-                                .font(theme::medium(11.5)),
+                                .font(theme::medium(12.0)),
                         )
                         .fill(t.accent)
                         .corner_radius(10.0),
@@ -906,11 +899,14 @@ impl App {
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.set_max_width(640.0);
+                    ui.set_max_width(720.0);
                     ui.add_space((ui.available_height() * 0.10).max(32.0));
                     ui.horizontal(|ui| {
-                        icons::inline(ui, "git-merge", 34.0, t.accent);
-                        ui.label(RichText::new("gitcraft").font(theme::semibold(30.0)));
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let (mark, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                        icons::paint(ui, mark, "logo-lane", 36.0, t.text);
+                        icons::paint(ui, mark, "logo-head", 36.0, t.accent);
+                        ui.label(RichText::new("gitcraft").font(theme::semibold(28.0)));
                     });
                     ui.add_space(4.0);
                     if let Ok(v) = &self.git_version {
@@ -936,9 +932,9 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         let w = (ui.available_width() - 24.0) / 3.0;
                         for (i, (icon, title, sub)) in [
-                            ("folder-open", "Open", "An existing local repository"),
-                            ("folder-plus", "Create", "A new repository (git init)"),
-                            ("log-in", "Clone", "Copy a remote repository"),
+                            ("folder-open", "Open", "A folder on this computer"),
+                            ("folder-plus", "Create", "A new, empty repository"),
+                            ("log-in", "Clone", "A copy from a URL"),
                         ]
                         .into_iter()
                         .enumerate()
@@ -966,8 +962,8 @@ impl App {
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.label(
                                 RichText::new("Recent")
-                                    .font(theme::medium(12.0))
-                                    .color(t.text_dim),
+                                    .font(theme::semibold(16.0))
+                                    .color(t.text),
                             );
                             ui.add_space(4.0);
                             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1017,13 +1013,11 @@ impl App {
                 ui.set_width(460.0);
                 ui.label(RichText::new("Clone repository").font(theme::semibold(16.0)));
                 ui.add_space(10.0);
-                ui.label(RichText::new("Url").color(t.text_dim).small());
-                let url = ui.add(
-                    egui::TextEdit::singleline(&mut form.url)
+                ui.label(RichText::new("URL").color(t.text_dim).small());
+                let url = crate::icons::field(egui::TextEdit::singleline(&mut form.url)
                         .hint_text("https://github.com/user/repo.git")
                         .desired_width(f32::INFINITY)
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
+                        .margin(egui::Margin::symmetric(8, 6)), ui);
                 if form.focus {
                     url.request_focus();
                     form.focus = false;
@@ -1034,11 +1028,9 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(RichText::new("Into folder").color(t.text_dim).small());
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut form.parent)
+                    crate::icons::field(egui::TextEdit::singleline(&mut form.parent)
                             .desired_width(ui.available_width() - 90.0)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                     if icons::button(
                         ui,
                         icons::ButtonKind::Neutral,
@@ -1053,12 +1045,9 @@ impl App {
                 });
                 ui.add_space(6.0);
                 ui.label(RichText::new("Name").color(t.text_dim).small());
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut form.name)
+                if crate::icons::field(egui::TextEdit::singleline(&mut form.name)
                             .desired_width(f32::INFINITY)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    )
+                            .margin(egui::Margin::symmetric(8, 6)), ui)
                     .changed()
                 {
                     form.name_edited = true;
@@ -1077,19 +1066,15 @@ impl App {
                             .small(),
                     );
                     ui.add_space(4.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut form.username)
+                    crate::icons::field(egui::TextEdit::singleline(&mut form.username)
                             .hint_text("Username")
                             .desired_width(f32::INFINITY)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut form.password)
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
+                    crate::icons::field(egui::TextEdit::singleline(&mut form.password)
                             .password(true)
                             .hint_text("Password or token")
                             .desired_width(f32::INFINITY)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                 }
                 if let Some(err) = &form.error {
                     ui.colored_label(t.danger, err);
@@ -1496,45 +1481,42 @@ pub fn window_icon() -> egui::IconData {
 }
 
 /// A large clickable card on the start page.
-/// A neutral start-page card: a `card` fill, an `accent` 10 % icon tile, the
-/// title and a one-line description. The fill stays `card` on hover; the tile
-/// is the only orange, so all three cards read as equals.
+/// The icon sits in an `accent` tile over the title and a one-line description, all from one
+/// left edge; the tile is the only colour, so the three cards read as equals.
 fn action_card(ui: &mut Ui, width: f32, icon: &str, title: &str, subtitle: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 120.0), Sense::click());
-    let p = ui.painter();
-    p.rect(
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 116.0), Sense::click());
+    let radius = CornerRadius::same(t.radius_lg as u8);
+    icons::control_shadow(ui, rect, radius);
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, radius, t.card);
+    if resp.hovered() {
+        p.rect_filled(rect, radius, t.hover);
+    }
+    p.rect_stroke(
         rect,
-        t.radius_lg,
-        t.card,
-        Stroke::new(1.0, t.field_border),
+        radius,
+        Stroke::new(1.0, t.separator),
         egui::StrokeKind::Inside,
     );
-    let tile = Rect::from_center_size(
-        pos2(rect.left() + 24.0, rect.top() + 30.0),
-        vec2(40.0, 40.0),
-    );
-    p.rect_filled(tile, t.radius, icons::faded(t.accent, 0.10));
-    icons::paint(
-        ui,
-        Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-        icon,
-        20.0,
-        t.accent_ink,
-    );
+    // Everything hangs from one left edge, 16 in: tile, title, subtitle.
+    let left = rect.left() + 16.0;
+    let tile = Rect::from_min_size(pos2(left, rect.top() + 16.0), vec2(36.0, 36.0));
+    p.rect_filled(tile, 8.0, icons::faded(t.accent, 0.12));
+    icons::paint(ui, tile, icon, 18.0, t.accent_ink);
     p.text(
-        pos2(rect.left() + 78.0, rect.top() + 27.0),
+        pos2(left, rect.top() + 72.0),
         Align2::LEFT_CENTER,
         title,
         theme::medium(13.0),
         t.text,
     );
     p.text(
-        pos2(rect.left() + 78.0, rect.top() + 48.0),
+        pos2(left, rect.top() + 92.0),
         Align2::LEFT_CENTER,
         subtitle,
         egui::FontId::proportional(12.0),
-        t.text_dim,
+        t.text_faint,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1549,9 +1531,7 @@ fn recent_row(ui: &mut Ui, path: &Path) -> Option<RecentClick> {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
-        // The hover is inset 6 px from the row's edges, matching the other lists.
-        ui.painter()
-            .rect_filled(rect.shrink2(vec2(6.0, 0.0)), t.radius, t.hover);
+        ui.painter().rect_filled(rect, t.radius, t.hover);
     }
     let y = rect.center().y;
     icons::paint(
@@ -1571,7 +1551,7 @@ fn recent_row(ui: &mut Ui, path: &Path) -> Option<RecentClick> {
         pos2(rect.left() + 40.0, y - 8.0),
         Align2::LEFT_CENTER,
         name,
-        theme::medium(12.5),
+        theme::medium(13.0),
         t.text,
     );
     p.text(
@@ -1718,10 +1698,7 @@ impl App {
             return;
         };
         let query = palette.query.to_lowercase();
-        let shown: Vec<usize> = (0..entries.len())
-            .filter(|&i| fuzzy(&entries[i].0.to_lowercase(), &query))
-            .take(60)
-            .collect();
+        let shown = palette_order(&entries, &query);
         palette.selected = palette.selected.min(shown.len().saturating_sub(1));
         let (up, down, enter, esc) = ctx.input(|i| {
             (
@@ -1770,6 +1747,9 @@ impl App {
                 ui.add(egui::Separator::default());
                 egui::ScrollArea::vertical()
                     .max_height(380.0)
+                    // Without it the list collapses to a row or two: the popup sizes itself
+                    // to its content, and the list to the popup.
+                    .min_scrolled_height(380.0)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let mut last_group: Option<&'static str> = None;
@@ -1779,7 +1759,14 @@ impl App {
                                 && last_group != Some(group)
                             {
                                 ui.add_space(8.0);
-                                ui.label(RichText::new(group).color(t.text_dim).small());
+                                ui.horizontal(|ui| {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(group)
+                                            .color(t.text_faint)
+                                            .font(theme::medium(12.0)),
+                                    );
+                                });
                                 ui.add_space(2.0);
                                 last_group = Some(group);
                             }
@@ -1850,7 +1837,7 @@ impl App {
 
     /// The settings tab: the form in a centred column, scrolling as a whole.
     fn settings_page(&mut self, ui: &mut Ui) {
-        const WIDTH: f32 = 640.0;
+        const WIDTH: f32 = 760.0;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1860,8 +1847,6 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_width(WIDTH.min(ui.available_width() - 24.0));
                         ui.add_space(32.0);
-                        ui.label(RichText::new("Settings").font(theme::semibold(22.0)));
-                        ui.add_space(4.0);
                         let before = self.settings.clone();
                         if self.settings.ui(ui) {
                             self.settings.set(ui.ctx());
@@ -1914,10 +1899,11 @@ impl App {
                 ui.label(RichText::new(&request.prompt).color(t.text_dim));
                 ui.add_space(10.0);
                 if !confirm {
-                    let field = ui.add(
+                    let field = crate::icons::field(
                         egui::TextEdit::singleline(typed)
                             .password(true)
                             .desired_width(f32::INFINITY),
+                        ui,
                     );
                     if !field.has_focus() {
                         field.request_focus();
@@ -2076,6 +2062,29 @@ fn palette_group(entry: &(String, String, Entry)) -> Option<&'static str> {
     }
 }
 
+/// The entries matching `query`, group by group: Repository, Branches, Compare and merge, App.
+/// A group with an entry that contains the query as typed goes before those that only match
+/// it loosely, and so does the entry in its group.
+fn palette_order(entries: &[(String, String, Entry)], query: &str) -> Vec<usize> {
+    const GROUPS: [&str; 4] = ["Repository", "Branches", "Compare and merge", "App"];
+    let rank = |i: usize| {
+        palette_group(&entries[i])
+            .and_then(|g| GROUPS.iter().position(|x| *x == g))
+            .unwrap_or(GROUPS.len())
+    };
+    let exact = |i: usize| entries[i].0.to_lowercase().contains(query);
+    let mut shown: Vec<usize> = (0..entries.len())
+        .filter(|&i| fuzzy(&entries[i].0.to_lowercase(), query))
+        .collect();
+    let mut close = [false; GROUPS.len() + 1];
+    for &i in &shown {
+        close[rank(i)] |= exact(i);
+    }
+    shown.sort_by_key(|&i| (!close[rank(i)], rank(i), !exact(i)));
+    shown.truncate(60);
+    shown
+}
+
 /// A desktop notification, on its own thread (it can take a moment to show).
 fn notify(text: &str) {
     let text = text.to_owned();
@@ -2090,7 +2099,7 @@ fn notify(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppCommand, Entry, Saved, fuzzy, palette_group, window_icon};
+    use super::{AppCommand, Entry, Saved, fuzzy, palette_group, palette_order, window_icon};
     use crate::tab_look::{TabColor, TabLook};
 
     /// A storage that keeps strings in memory, as eframe's own does on disk.
@@ -2150,6 +2159,26 @@ mod tests {
         assert!(fuzzy("check out main", "co main"));
         assert!(!fuzzy("fetch", "push"));
         assert!(fuzzy("anything", ""));
+    }
+
+    #[test]
+    fn palette_keeps_groups_together_and_puts_what_was_typed_first() {
+        let app = |label: &str| {
+            (
+                label.to_owned(),
+                String::new(),
+                Entry::App(AppCommand::NewTab),
+            )
+        };
+        let repo = |label: &str| (label.to_owned(), String::new(), Entry::Repo(0));
+        let entries = [
+            app("New tab"),
+            app("Settings"),
+            repo("Stage everything in this repo, get going"),
+            repo("Check out main"),
+        ];
+        assert_eq!(palette_order(&entries, ""), vec![2, 3, 0, 1]);
+        assert_eq!(palette_order(&entries, "settings").first(), Some(&1));
     }
 
     #[test]

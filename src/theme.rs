@@ -1,4 +1,4 @@
-//! Design tokens: a dark sidebar beside a flat page, an orange accent, soft rounded controls,
+//! Design tokens: a dark sidebar beside a flat page, a blue accent, soft rounded controls,
 //! Inter for the UI and JetBrains Mono for hashes and diffs.
 //!
 //! Widgets read [`Tokens::get`] instead of hard-coding colours, so every theme applies everywhere.
@@ -93,29 +93,29 @@ impl Tokens {
         match kind {
             ThemeKind::Dark => Tokens {
                 kind,
-                chrome: Color32::from_rgb(23, 23, 23),
-                dock: Color32::from_rgb(23, 23, 23),
-                sidebar: Color32::from_rgb(14, 11, 10),
-                card: Color32::from_rgb(38, 38, 38),
-                field: Color32::from_rgb(38, 38, 38),
-                field_border: Color32::from_rgb(64, 64, 64),
-                hover: Color32::from_rgba_unmultiplied(250, 250, 250, 20),
-                pressed: Color32::from_rgba_unmultiplied(250, 250, 250, 36),
-                text: Color32::from_rgb(250, 250, 250),
-                text_dim: Color32::from_rgb(212, 212, 212),
-                text_faint: Color32::from_rgb(161, 161, 161),
-                icon: Color32::from_rgb(212, 212, 212),
-                accent: Color32::from_rgb(255, 137, 4),
-                accent_hover: Color32::from_rgb(255, 184, 106),
-                accent_text: Color32::from_rgb(10, 10, 10),
-                accent_ink: Color32::from_rgb(255, 137, 4),
-                separator: Color32::from_rgb(64, 64, 64),
+                chrome: Color32::from_rgb(15, 23, 43),
+                dock: Color32::from_rgb(15, 23, 43),
+                sidebar: Color32::from_rgb(2, 6, 24),
+                card: Color32::from_rgb(29, 41, 61),
+                field: Color32::from_rgb(29, 41, 61),
+                field_border: Color32::from_rgb(59, 74, 97),
+                hover: Color32::from_rgba_unmultiplied(248, 250, 252, 18),
+                pressed: Color32::from_rgba_unmultiplied(248, 250, 252, 32),
+                text: Color32::from_rgb(248, 250, 252),
+                text_dim: Color32::from_rgb(202, 213, 226),
+                text_faint: Color32::from_rgb(144, 161, 185),
+                icon: Color32::from_rgb(202, 213, 226),
+                accent: Color32::from_rgb(80, 162, 255),
+                accent_hover: Color32::from_rgb(142, 197, 255),
+                accent_text: Color32::from_rgb(2, 6, 24),
+                accent_ink: Color32::from_rgb(80, 162, 255),
+                separator: Color32::from_rgb(38, 51, 74),
                 shadow: Color32::from_black_alpha(140),
                 danger: Color32::from_rgb(255, 100, 103),
                 warning: Color32::from_rgb(255, 185, 0),
                 success: Color32::from_rgb(5, 223, 114),
-                tab_strip: Color32::from_rgb(14, 11, 10),
-                row_selected: Color32::from_rgba_unmultiplied(255, 137, 4, 36),
+                tab_strip: Color32::from_rgb(2, 6, 24),
+                row_selected: Color32::from_rgba_unmultiplied(80, 162, 255, 36),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0, 201, 80, 34),
                 diff_del_bg: Color32::from_rgba_unmultiplied(251, 44, 54, 38),
                 radius_sm: 4.0,
@@ -124,29 +124,29 @@ impl Tokens {
             },
             ThemeKind::Light => Tokens {
                 kind,
-                chrome: Color32::from_rgb(250, 250, 249),
-                dock: Color32::from_rgb(250, 250, 249),
-                sidebar: Color32::from_rgb(241, 239, 237),
+                chrome: Color32::from_rgb(248, 250, 252),
+                dock: Color32::from_rgb(248, 250, 252),
+                sidebar: Color32::from_rgb(237, 241, 246),
                 card: Color32::WHITE,
                 field: Color32::WHITE,
-                field_border: Color32::from_rgb(222, 220, 219),
-                hover: Color32::from_rgba_unmultiplied(12, 10, 9, 20),
-                pressed: Color32::from_rgba_unmultiplied(12, 10, 9, 36),
-                text: Color32::from_rgb(12, 10, 9),
-                text_dim: Color32::from_rgb(87, 83, 77),
-                text_faint: Color32::from_rgb(110, 103, 97),
-                icon: Color32::from_rgb(87, 83, 77),
-                accent: Color32::from_rgb(245, 73, 0),
-                accent_hover: Color32::from_rgb(202, 53, 0),
+                field_border: Color32::from_rgb(213, 221, 232),
+                hover: Color32::from_rgba_unmultiplied(2, 6, 24, 16),
+                pressed: Color32::from_rgba_unmultiplied(2, 6, 24, 30),
+                text: Color32::from_rgb(2, 6, 24),
+                text_dim: Color32::from_rgb(69, 85, 108),
+                text_faint: Color32::from_rgb(98, 116, 142),
+                icon: Color32::from_rgb(49, 65, 88),
+                accent: Color32::from_rgb(21, 93, 252),
+                accent_hover: Color32::from_rgb(20, 71, 230),
                 accent_text: Color32::WHITE,
-                accent_ink: Color32::from_rgb(202, 53, 0),
-                separator: Color32::from_rgb(231, 229, 228),
+                accent_ink: Color32::from_rgb(20, 71, 230),
+                separator: Color32::from_rgb(226, 232, 240),
                 shadow: Color32::from_black_alpha(36),
                 danger: Color32::from_rgb(193, 0, 7),
                 warning: Color32::from_rgb(187, 77, 0),
                 success: Color32::from_rgb(0, 130, 54),
-                tab_strip: Color32::from_rgb(241, 239, 237),
-                row_selected: Color32::from_rgba_unmultiplied(245, 73, 0, 20),
+                tab_strip: Color32::from_rgb(237, 241, 246),
+                row_selected: Color32::from_rgba_unmultiplied(21, 93, 252, 22),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0, 201, 80, 36),
                 diff_del_bg: Color32::from_rgba_unmultiplied(251, 44, 54, 30),
                 radius_sm: 4.0,
@@ -254,8 +254,8 @@ impl Tokens {
     /// Colour of a graph lane; lanes keep their colour for their whole life.
     pub fn lane(&self, lane: usize) -> Color32 {
         const DARK: [Color32; 10] = [
+            Color32::from_rgb(80, 162, 255),
             Color32::from_rgb(255, 137, 4),
-            Color32::from_rgb(72, 144, 250),
             Color32::from_rgb(38, 205, 67),
             Color32::from_rgb(251, 193, 39),
             Color32::from_rgb(178, 101, 250),
@@ -266,8 +266,8 @@ impl Tokens {
             Color32::from_rgb(0, 213, 190),
         ];
         const LIGHT: [Color32; 10] = [
-            Color32::from_rgb(245, 73, 0),
             Color32::from_rgb(21, 93, 252),
+            Color32::from_rgb(245, 73, 0),
             Color32::from_rgb(0, 166, 62),
             Color32::from_rgb(208, 135, 0),
             Color32::from_rgb(127, 34, 254),
@@ -309,9 +309,13 @@ pub fn mono(size: f32) -> FontId {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let mut add = |name: &str, bytes: &'static [u8]| {
-        fonts
-            .font_data
-            .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+        fonts.font_data.insert(
+            name.to_owned(),
+            Arc::new(FontData::from_static(bytes).tweak(egui::FontTweak {
+                hinting: Some(false),
+                ..Default::default()
+            })),
+        );
     };
     add("Inter", include_bytes!("../assets/fonts/Inter-Regular.ttf"));
     add(

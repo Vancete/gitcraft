@@ -106,7 +106,7 @@ pub fn menu(ui: &mut Ui, look: &TabLook) -> Option<TabLook> {
     let heading = |ui: &mut Ui, text: &str| {
         ui.label(
             RichText::new(text)
-                .font(theme::semibold(10.5))
+                .font(theme::semibold(11.0))
                 .color(t.text_faint),
         );
     };

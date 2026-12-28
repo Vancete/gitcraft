@@ -345,12 +345,10 @@ impl RepoTab {
                     ui.label(RichText::new(format!("Starting at {at_label}")).color(t.text_dim));
                     ui.add_space(10.0);
                     ui.label(RichText::new("Name").color(t.text_dim).small());
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(name)
+                    let edit = crate::icons::field(egui::TextEdit::singleline(name)
                             .hint_text("feature/my-branch")
                             .desired_width(f32::INFINITY)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                     if *focus {
                         edit.request_focus();
                         *focus = false;
@@ -420,12 +418,10 @@ impl RepoTab {
                     ui.add_space(4.0);
                     if *new_branch {
                         ui.label(RichText::new("Branch name").color(t.text_dim).small());
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(new_name)
+                        let edit = crate::icons::field(egui::TextEdit::singleline(new_name)
                                 .hint_text("feature/my-branch")
                                 .desired_width(f32::INFINITY)
-                                .margin(egui::Margin::symmetric(8, 6)),
-                        );
+                                .margin(egui::Margin::symmetric(8, 6)), ui);
                         if *focus {
                             edit.request_focus();
                             *focus = false;
@@ -478,11 +474,9 @@ impl RepoTab {
                     ui.add_space(8.0);
                     ui.label(RichText::new("Folder").color(t.text_dim).small());
                     ui.horizontal(|ui| {
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(path)
+                        let edit = crate::icons::field(egui::TextEdit::singleline(path)
                                 .desired_width(ui.available_width() - 90.0)
-                                .margin(egui::Margin::symmetric(8, 6)),
-                        );
+                                .margin(egui::Margin::symmetric(8, 6)), ui);
                         if edit.changed() {
                             *path_edited = true;
                         }
@@ -564,13 +558,11 @@ impl RepoTab {
                     }
                     ui.add_space(4.0);
                     labelled(ui, "Message", &t);
-                    ui.add(
-                        egui::TextEdit::multiline(message)
+                    crate::icons::field(egui::TextEdit::multiline(message)
                             .hint_text("Message (optional: makes an annotated tag)")
                             .desired_width(f32::INFINITY)
                             .desired_rows(2)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                     if let Some(remote) = remote {
                         ui.add_space(4.0);
                         ui.checkbox(push, format!("Push it to {remote}"));
@@ -668,13 +660,11 @@ impl RepoTab {
                     field(ui, name, "origin", focus);
                     ui.add_space(4.0);
                     labelled(ui, "URL", &t);
-                    ui.add(
-                        egui::TextEdit::singleline(url)
+                    crate::icons::field(egui::TextEdit::singleline(url)
                             .id_salt("remote-url")
                             .hint_text("https://github.com/user/repo.git")
                             .desired_width(f32::INFINITY)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                     if new_repo.chosen {
                         *focus = true;
                     }
@@ -721,13 +711,11 @@ impl RepoTab {
                     field(ui, username, "Username", focus);
                     ui.add_space(4.0);
                     labelled(ui, "Password", &t);
-                    ui.add(
-                        egui::TextEdit::singleline(password)
+                    crate::icons::field(egui::TextEdit::singleline(password)
                             .password(true)
                             .hint_text("Password or token")
                             .desired_width(f32::INFINITY)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("Used for this tab until you close it. If git has a credential helper (such as Git Credential Manager), it saves them once they work.")
@@ -749,16 +737,14 @@ impl RepoTab {
                     field(ui, pr_title, "Title", focus);
                     ui.add_space(4.0);
                     labelled(ui, "Description", &t);
-                    ui.add(
-                        egui::TextEdit::multiline(body)
+                    crate::icons::field(egui::TextEdit::multiline(body)
                             .hint_text("Description")
                             .desired_width(f32::INFINITY)
                             .desired_rows(5)
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                            .margin(egui::Margin::symmetric(8, 6)), ui);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Into").color(t.text_dim));
-                        ui.add(egui::TextEdit::singleline(base).desired_width(160.0));
+                        crate::icons::field(egui::TextEdit::singleline(base).desired_width(160.0), ui);
                         ui.checkbox(draft, "Draft");
                     });
                     ui.add_space(8.0);
@@ -864,13 +850,14 @@ fn labelled(ui: &mut egui::Ui, label: &str, t: &Tokens) {
 
 /// A single-line field that takes the keyboard when the dialog opens.
 fn field(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bool) -> egui::Response {
-    let edit = ui.add(
+    let edit = crate::icons::field(
         egui::TextEdit::singleline(text)
             // Its own id: it keeps the keyboard when something appears above it.
             .id_salt(hint)
             .hint_text(hint)
             .desired_width(f32::INFINITY)
             .margin(egui::Margin::symmetric(8, 6)),
+        ui,
     );
     if *focus {
         edit.request_focus();

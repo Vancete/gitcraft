@@ -181,14 +181,14 @@ impl RepoTab {
                         pos2(hash.left() - 16.0, mid),
                         Align2::RIGHT_CENTER,
                         git::relative_time(c.time, now),
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         t.text_dim,
                     );
                     let author = p.text(
                         pos2(when.left() - 16.0, mid),
                         Align2::RIGHT_CENTER,
                         &c.author,
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         t.text_dim,
                     );
                     let mut summary = c.summary.clone();
@@ -203,7 +203,7 @@ impl RepoTab {
                         pos2(rect.left() + 42.0, mid),
                         Align2::LEFT_CENTER,
                         summary,
-                        FontId::proportional(12.5),
+                        FontId::proportional(13.0),
                         t.text,
                     );
                     let resp = resp.on_hover_text(
@@ -279,7 +279,7 @@ impl RepoTab {
                     let gutter_resp =
                         ui.interact(gutter, ui.id().with(("blame", i)), Sense::click());
                     if first {
-                        let small = FontId::proportional(11.5);
+                        let small = FontId::proportional(12.0);
                         if line.uncommitted() {
                             p.text(
                                 pos2(gutter.left() + 10.0, mid),

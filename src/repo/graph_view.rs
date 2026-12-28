@@ -17,7 +17,7 @@ use crate::icons;
 use crate::settings::Settings;
 use crate::theme::{self, Tokens};
 
-const ROW_H: f32 = 28.0;
+const ROW_H: f32 = 30.0;
 /// Space between rows, which the graph's lines cross.
 const ROW_GAP: f32 = 2.0;
 /// From one row to the next.
@@ -191,7 +191,7 @@ impl RepoTab {
         let cols = prefs.squeezed(ui.available_width(), settings.last_resized);
 
         // Column headers.
-        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         {
             let p = ui.painter();
             p.rect_filled(header, 0.0, t.chrome);
@@ -200,7 +200,7 @@ impl RepoTab {
                 Stroke::new(1.0, t.separator),
             );
             let y = header.center().y;
-            let font = theme::semibold(11.0);
+            let font = theme::medium(12.0);
             let right = header.right();
             let mut labels = vec![
                 (header.left() + 10.0, "Branch"),
@@ -835,7 +835,7 @@ impl RepoTab {
                 ui.horizontal(|ui| {
                     icons::inline(ui, "search", 15.0, t.text_faint);
                     let code = self.search.code;
-                    let edit = ui.add(
+                    let edit = crate::icons::field(
                         egui::TextEdit::singleline(&mut self.search.query)
                             .hint_text(if code {
                                 "Search code added or removed by a commit, in all history"
@@ -844,6 +844,7 @@ impl RepoTab {
                             })
                             .desired_width(ui.available_width() - 290.0)
                             .margin(egui::Margin::symmetric(8, 4)),
+                        ui,
                     );
                     // Where to look: commit messages or the code they changed.
                     let next = icons::segmented(
@@ -926,19 +927,19 @@ impl RepoTab {
         let stash = self.stash_at(i).and_then(|s| self.stashes.get(s));
         let is_match = self.search.matches.contains(&commit.hash);
         // The row's own band, without the gap.
-        let band = rect.shrink2(vec2(0.0, ROW_GAP / 2.0));
+        let band = rect.shrink2(vec2(6.0, ROW_GAP / 2.0));
         // Every other row a shade darker, to follow a row across (a setting): the text
         // colour at 2 %, so it darkens whatever the theme's background is by the same step.
         if zebra && i % 2 == 1 {
-            painter.rect_filled(band, 0.0, icons::faded(t.text, 0.02));
+            painter.rect_filled(band, 8.0, icons::faded(t.text, 0.02));
         }
 
         if self.selected == Some(i) {
-            painter.rect_filled(band, 0.0, t.row_selected);
+            painter.rect_filled(band, 8.0, t.row_selected);
         } else if resp.hovered() {
-            painter.rect_filled(band, 0.0, t.hover);
+            painter.rect_filled(band, 8.0, t.hover);
         } else if is_match {
-            painter.rect_filled(band, 0.0, t.warning.gamma_multiply(0.10));
+            painter.rect_filled(band, 8.0, t.warning.gamma_multiply(0.10));
         }
         if is_match {
             painter.rect_filled(
@@ -1160,7 +1161,7 @@ impl RepoTab {
         let text_right = rect.right() - cols.trailing() - 10.0;
 
         if is_wip {
-            let font = theme::medium(12.5);
+            let font = theme::medium(13.0);
             let r = painter.text(
                 pos2(x, mid),
                 Align2::LEFT_CENTER,
@@ -1187,9 +1188,9 @@ impl RepoTab {
         }
 
         let font = if is_match {
-            theme::medium(12.5)
+            theme::medium(13.0)
         } else {
-            FontId::proportional(12.5)
+            FontId::proportional(13.0)
         };
         // A stash is marked before its message, to tell it from the commits around it.
         if stash.is_some() {
@@ -1207,18 +1208,19 @@ impl RepoTab {
             pos2(x, rect.top()),
             pos2(text_right, rect.bottom()),
         ));
-        let summary = text_clip.text(
-            pos2(x + 2.0, mid),
-            Align2::LEFT_CENTER,
-            &commit.summary,
-            font.clone(),
-            t.text,
-        );
+        // Cut with an ellipsis, never mid-letter.
+        let at = pos2(x + 2.0, mid);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(commit.summary.clone(), font.clone(), t.text);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((text_right - at.x).max(0.0));
+        let galley = painter.layout_job(job);
+        let summary = Rect::from_min_size(pos2(at.x, at.y - galley.size().y / 2.0), galley.size());
+        text_clip.galley(summary.min, galley, t.text);
         let room = text_right - summary.right() - 12.0;
         if !commit.body.is_empty() && room > 24.0 {
             let mut job = egui::text::LayoutJob::single_section(
                 commit.body.clone(),
-                egui::TextFormat::simple(FontId::proportional(12.5), t.text.gamma_multiply(0.5)),
+                egui::TextFormat::simple(FontId::proportional(13.0), t.text.gamma_multiply(0.5)),
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(room);
             let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -1229,7 +1231,7 @@ impl RepoTab {
             );
         }
 
-        let small = FontId::proportional(11.5);
+        let small = FontId::proportional(12.0);
         if cols.hash > 0.0 {
             painter.text(
                 pos2(rect.right() - cols.trailing(), mid),
@@ -1247,11 +1249,11 @@ impl RepoTab {
                 ),
                 pos2(rect.right() - cols.when - cols.date - 8.0, rect.bottom()),
             );
-            painter.with_clip_rect(author_clip).text(
-                pos2(author_clip.left(), mid),
-                Align2::LEFT_CENTER,
-                &commit.author,
-                small.clone(),
+            cut_text(
+                &painter,
+                author_clip,
+                commit.author.clone(),
+                &small,
                 t.text_dim,
             );
         }
@@ -1260,11 +1262,11 @@ impl RepoTab {
                 pos2(rect.right() - cols.when - cols.date, rect.top()),
                 pos2(rect.right() - cols.date - 8.0, rect.bottom()),
             );
-            painter.with_clip_rect(when_clip).text(
-                pos2(when_clip.left(), mid),
-                Align2::LEFT_CENTER,
+            cut_text(
+                &painter,
+                when_clip,
                 git::relative_time(commit.time, now),
-                small.clone(),
+                &small,
                 t.text_dim,
             );
         }
@@ -1279,6 +1281,15 @@ impl RepoTab {
         }
         resp
     }
+}
+
+/// One line of text at the left of `rect`, centred on its height, cut with an ellipsis.
+fn cut_text(painter: &egui::Painter, rect: Rect, text: String, font: &FontId, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(0.0));
+    let galley = painter.layout_job(job);
+    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    painter.with_clip_rect(rect).galley(at, galley, color);
 }
 
 /// Menu entries comparing `branch` with `current`: what it would bring in (since they

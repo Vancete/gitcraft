@@ -47,7 +47,7 @@ so your config, credentials and hooks apply as usual.
 - Stashes in the graph, above the commit they were made on, marked with their icon.
 - Each commit's summary, followed by the rest of its message, faded and cut to fit.
 - An _Uncommitted changes_ row on top while the working tree is dirty, kept in view while the
-  history scrolls. Every other row a shade darker. Both can be turned off (Settings).
+  history scrolls (can be turned off). Shading every other row is a setting.
 - Search (Ctrl+F) through messages, authors and hashes of all history, or switch to _Code_ to
   find the commits that added or removed a piece of text in a file (`git log -S`); Enter /
   Shift+Enter jump between results, loading older history when needed.
@@ -225,8 +225,9 @@ was made this way, on a demo repository.
 | `src/desktop_entry.rs`   | applications menu entry for the AppImage                                           |
 | `src/shell_path.rs`      | on macOS, the login shell's PATH for the commands gitcraft starts                  |
 | `src/settings.rs`        | user settings and their form                                                       |
+| `src/form.rs`            | the settings page's tabs, cards and rows                                           |
 | `src/manual.rs`          | the manual (F1): features and keyboard shortcuts                                   |
-| `src/theme.rs`           | colour tokens, fonts, egui style (PhotoCraft's Pro themes)                         |
+| `src/theme.rs`           | colour tokens, fonts, egui style (light and dark, blue on slate)                   |
 | `src/icons.rs`           | embedded Lucide SVG icons, tinted                                                  |
 | `src/terminal.rs`        | integrated terminal: pty, VT parsing (`vt100`), painting, keys, selection          |
 | `src/repo/mod.rs`        | one repository tab: state, background git work, undo / redo, toolbar               |

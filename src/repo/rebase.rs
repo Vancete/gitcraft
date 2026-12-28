@@ -317,7 +317,7 @@ impl RepoTab {
                             let dim = e.step == Step::Drop;
                             ui.label(
                                 egui::RichText::new(short(&e.commit.hash))
-                                    .font(theme::mono(11.5))
+                                    .font(theme::mono(12.0))
                                     .color(t.text_faint),
                             );
                             let (rect, _) = ui
@@ -349,10 +349,11 @@ impl RepoTab {
                         if e.step == Step::Reword {
                             ui.horizontal(|ui| {
                                 ui.add_space(70.0);
-                                ui.add(
+                                crate::icons::field(
                                     egui::TextEdit::multiline(&mut e.message)
                                         .desired_rows(3)
                                         .desired_width(ui.available_width() - 16.0),
+                                    ui,
                                 );
                             });
                         }

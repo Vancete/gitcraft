@@ -31,25 +31,25 @@ impl RepoTab {
         let filter = ui.add(
             egui::TextEdit::singleline(&mut self.branch_filter)
                 .id(id)
-                .hint_text(egui::RichText::new("Filter branches and tags").color(t.text_faint))
+                .hint_text(egui::RichText::new("Filter branches").color(t.text_faint))
                 .text_color(t.text)
                 .font(egui::FontId::proportional(13.0))
                 .frame(
                     egui::Frame::new()
-                        .fill(t.field)
+                        .fill(icons::faded(t.text, 0.05))
                         .stroke(egui::Stroke::new(
                             1.0,
                             if focused {
                                 t.accent_ink
                             } else {
-                                t.field_border
+                                egui::Color32::TRANSPARENT
                             },
                         ))
                         .corner_radius(egui::CornerRadius::same(t.radius as u8))
                         // With a custom frame, egui uses this as the text inset, not
                         // the builder's `.margin`: the left room is for the search icon.
                         .inner_margin(egui::Margin {
-                            left: 34,
+                            left: 32,
                             right: 10,
                             top: 6,
                             bottom: 6,
@@ -62,7 +62,7 @@ impl RepoTab {
         icons::paint(
             ui,
             Rect::from_center_size(
-                pos2(filter.rect.left() + 26.0, filter.rect.center().y),
+                pos2(filter.rect.left() + 16.0, filter.rect.center().y),
                 vec2(14.0, 14.0),
             ),
             "search",
@@ -125,7 +125,7 @@ impl RepoTab {
                                         ui,
                                         id,
                                         &name,
-                                        22.0,
+                                        16.0,
                                         depth,
                                         count,
                                         here,
@@ -644,7 +644,7 @@ impl RepoTab {
                 pos2(rect.left() + 42.0, y),
                 Align2::LEFT_CENTER,
                 &remote.name,
-                theme::medium(12.5),
+                theme::medium(13.0),
                 t.text,
             );
             p.text(
@@ -857,7 +857,7 @@ impl RepoTab {
                 pos2(rect.left() + 36.0, y - 7.0),
                 Align2::LEFT_CENTER,
                 &stash.message,
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(13.0),
                 t.text,
             );
             p.text(
@@ -929,7 +929,7 @@ impl RepoTab {
                 pos2(rect.left() + 36.0, y - 7.0),
                 Align2::LEFT_CENTER,
                 format!("#{} {}", pr.number, pr.title),
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(13.0),
                 t.text,
             );
             let review = pr.review.map(|review| match review {
@@ -1116,9 +1116,9 @@ impl RepoTab {
                 },
             );
             let font = if wt.current {
-                theme::semibold(12.5)
+                theme::medium(13.0)
             } else {
-                egui::FontId::proportional(12.5)
+                egui::FontId::proportional(13.0)
             };
             let mut right = rect.right() - 8.0;
             for (on, label, color) in [
@@ -1131,7 +1131,7 @@ impl RepoTab {
                         pos2(right, y),
                         Align2::RIGHT_CENTER,
                         label,
-                        theme::medium(10.5),
+                        theme::medium(11.0),
                         color,
                     );
                     right = r.left() - 6.0;
@@ -1268,11 +1268,11 @@ fn branch_row(
         None => (rect.right() - 8.0, false),
     };
     let shown = eye.unwrap_or(true);
-    let icon_rect = Rect::from_center_size(pos2(rect.left() + 22.0 + indent, y), vec2(16.0, 16.0));
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + 16.0 + indent, y), vec2(16.0, 16.0));
     if is_head {
-        icons::paint(ui, icon_rect, "check", 14.0, t.accent_ink);
+        icons::paint(ui, icon_rect, "check", 16.0, t.accent_ink);
     } else {
-        icons::paint(ui, icon_rect, "git-branch", 13.0, t.text_faint);
+        icons::paint(ui, icon_rect, "git-branch", 16.0, t.text);
     }
 
     let small = theme::mono(11.0);
@@ -1291,7 +1291,7 @@ fn branch_row(
             pos2(right, y),
             Align2::RIGHT_CENTER,
             "gone",
-            theme::medium(10.5),
+            theme::medium(11.0),
             t.text_faint,
         );
         right = r.left() - 6.0;
@@ -1311,9 +1311,9 @@ fn branch_row(
         }
     }
     let font = if is_head {
-        theme::semibold(12.5)
+        theme::medium(13.0)
     } else {
-        egui::FontId::proportional(12.5)
+        egui::FontId::proportional(13.0)
     };
     painter
         .with_clip_rect(Rect::from_min_max(
@@ -1321,7 +1321,7 @@ fn branch_row(
             pos2(right, rect.bottom()),
         ))
         .text(
-            pos2(rect.left() + 36.0 + indent, y),
+            pos2(rect.left() + 32.0 + indent, y),
             Align2::LEFT_CENTER,
             name,
             font,
@@ -1375,10 +1375,10 @@ fn branch_row_indented(
     let (mut right, eye_clicked) = eye_button(ui, &resp, rect, shown);
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.left() + 40.0 + indent, y), vec2(16.0, 16.0)),
+        Rect::from_center_size(pos2(rect.left() + 32.0 + indent, y), vec2(16.0, 16.0)),
         "git-branch",
-        13.0,
-        t.text_faint,
+        16.0,
+        t.text,
     );
     if has_pr {
         let ir = Rect::from_center_size(pos2(right - 6.0, y), vec2(12.0, 12.0));
@@ -1386,17 +1386,17 @@ fn branch_row_indented(
         right = ir.left() - 6.0;
     }
     ui.painter_at(rect.with_max_x(right)).text(
-        pos2(rect.left() + 54.0 + indent, y),
+        pos2(rect.left() + 48.0 + indent, y),
         Align2::LEFT_CENTER,
         name,
-        egui::FontId::proportional(12.5),
+        egui::FontId::proportional(13.0),
         if shown { t.text } else { t.text_faint },
     );
     (resp, eye_clicked)
 }
 
 /// How much further in each level of branch folders is.
-const TREE_INDENT: f32 = 14.0;
+const TREE_INDENT: f32 = 24.0;
 
 /// A folder of branches: chevron, folder, name, how many branches it holds. `icon_x` is where
 /// a branch row's icon sits at the top level, `depth` how many folders in. Starts closed, open
@@ -1428,21 +1428,10 @@ fn folder_row(
     let x = rect.left() + icon_x + depth as f32 * TREE_INDENT;
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(x - 14.0, y), vec2(12.0, 12.0)),
-        if open {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        },
-        11.0,
-        t.text_faint,
-    );
-    icons::paint(
-        ui,
         Rect::from_center_size(pos2(x, y), vec2(16.0, 16.0)),
         if open { "folder-open" } else { "folder" },
-        13.0,
-        t.text_dim,
+        16.0,
+        t.text,
     );
     let p = ui.painter_at(rect);
     let n = p.text(
@@ -1453,11 +1442,11 @@ fn folder_row(
         t.text_faint,
     );
     p.with_clip_rect(rect.with_max_x(n.left() - 6.0)).text(
-        pos2(x + 14.0, y),
+        pos2(x + 16.0, y),
         Align2::LEFT_CENTER,
         name,
-        egui::FontId::proportional(12.5),
-        t.text_dim,
+        egui::FontId::proportional(13.0),
+        t.text,
     );
     open
 }
@@ -1472,17 +1461,17 @@ fn plain_row(ui: &mut Ui, icon: &str, name: &str, sub: &str) -> Response {
     let y = rect.center().y;
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.left() + 22.0, y), vec2(16.0, 16.0)),
+        Rect::from_center_size(pos2(rect.left() + 16.0, y), vec2(16.0, 16.0)),
         icon,
-        13.0,
-        t.text_faint,
+        16.0,
+        t.text,
     );
     let p = ui.painter_at(rect);
     let r = p.text(
-        pos2(rect.left() + 36.0, y),
+        pos2(rect.left() + 32.0, y),
         Align2::LEFT_CENTER,
         name,
-        egui::FontId::proportional(12.5),
+        egui::FontId::proportional(13.0),
         t.text,
     );
     if !sub.is_empty() {

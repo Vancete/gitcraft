@@ -47,23 +47,23 @@ pub fn centre_header(ui: &mut Ui, path: &str, add: impl FnOnce(&mut Ui, &Respons
         Some((dir, name)) => (dir, name),
         None => ("", path),
     };
-    let name_rect = ui.painter().text(
-        pos2(rect.left() + 12.0, y),
-        Align2::LEFT_CENTER,
-        name,
-        theme::medium(13.0),
-        t.text,
-    );
-    let mut end = name_rect.right();
-    if !folder.is_empty() {
-        let folder_rect = ui.painter().text(
-            pos2(end + 8.0, y),
-            Align2::LEFT_CENTER,
-            folder,
-            egui::FontId::proportional(12.0),
-            t.text_faint,
-        );
-        end = folder_rect.right();
+    // The controls go first: the name and folder are cut where they started last frame.
+    let id = ui.id().with("centre-header-controls");
+    let taken = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let limit = rect.right() - taken - 8.0;
+    let cut = |text: &str, font: egui::FontId, color: Color32, x: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((limit - x).max(16.0));
+        let galley = ui.painter().layout_job(job);
+        let right = x + galley.size().x;
+        ui.painter()
+            .galley(pos2(x, y - galley.size().y / 2.0), galley, color);
+        right
+    };
+    let mut end = cut(name, theme::medium(13.0), t.text, rect.left() + 12.0);
+    if !folder.is_empty() && limit - end > 48.0 {
+        let font = egui::FontId::proportional(12.0);
+        end = cut(folder, font, t.text_faint, end + 8.0);
     }
     let title_rect = Rect::from_min_max(
         pos2(rect.left() + 12.0, rect.top()),
@@ -85,6 +85,8 @@ pub fn centre_header(ui: &mut Ui, path: &str, add: impl FnOnce(&mut Ui, &Respons
     // First in a right-to-left row, so the close lands at the far right.
     let close = icons::ghost_icon(&mut child, "x", "Close (Esc)", false, true).clicked();
     add(&mut child, &title);
+    let taken = rect.right() - child.min_rect().left();
+    ui.data_mut(|d| d.insert_temp(id, taken));
     close
 }
 
@@ -132,50 +134,44 @@ pub fn section_with_button(
     }
     let open = open || filtering;
     let y = rect.center().y;
+    let hovered = resp.hovered() || resp.has_focus();
     let text = ui.painter().text(
-        pos2(rect.left(), y),
+        pos2(rect.left() + 8.0, y),
         Align2::LEFT_CENTER,
         title,
         theme::medium(12.0),
-        t.text_dim,
+        if hovered { t.text } else { t.text_dim },
+    );
+    // The count sits by its label; the right edge belongs to the chevron, in one column
+    // down the whole pane.
+    ui.painter().text(
+        pos2(text.right() + 6.0, y),
+        Align2::LEFT_CENTER,
+        count.to_string(),
+        egui::FontId::proportional(11.0),
+        t.text_faint,
     );
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(text.right() + 8.0, y), vec2(12.0, 12.0)),
-        if open {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        },
+        Rect::from_center_size(pos2(rect.right() - 14.0, y), vec2(12.0, 12.0)),
+        if open { "chevron-up" } else { "chevron-down" },
         12.0,
-        t.text_faint,
-    );
-    let count = ui.painter().text(
-        pos2(rect.right(), y),
-        Align2::RIGHT_CENTER,
-        count.to_string(),
-        theme::medium(11.0),
         t.text_faint,
     );
     let mut clicked = false;
     if let Some((icon, tooltip)) = button
-        && (resp.hovered() || resp.has_focus())
+        && ui.rect_contains_pointer(rect)
     {
-        // Left of the count, but never over the label and chevron.
-        let x = (count.left() - 18.0)
-            .max(text.right() + 24.0)
-            .min(rect.right() - 24.0);
-        let r = Rect::from_center_size(pos2(x, y), vec2(20.0, 20.0));
+        let r = Rect::from_center_size(pos2(rect.right() - 38.0, y), vec2(20.0, 20.0));
         clicked = section_add_button(ui, r, id.with("button"), icon, tooltip);
     }
     (open, clicked)
 }
 
-/// Paints a row's highlight — a rounded rect inset 6 px from each edge of the panel, not
-/// a full-bleed band. The clickable area stays full width.
+/// Paints a row's highlight: a rounded rect. In a panel without side margins, pass the row
+/// shrunk 6 px on each side, so it is never a full-width band.
 pub fn row_highlight(ui: &mut Ui, rect: Rect, fill: Color32) {
-    let inner = rect.shrink2(vec2(6.0, 0.0));
-    ui.painter().rect_filled(inner, CornerRadius::same(8), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
 }
 
 pub fn status_color(t: &Tokens, code: char) -> Color32 {
@@ -231,27 +227,27 @@ pub fn file_row_in(
     let hovered = ui.rect_contains_pointer(rect);
     let painter = ui.painter_at(rect);
     if selected {
-        row_highlight(ui, rect, t.row_selected);
+        row_highlight(ui, rect.shrink2(vec2(6.0, 0.0)), t.row_selected);
     } else if hovered {
-        row_highlight(ui, rect, t.hover);
+        row_highlight(ui, rect.shrink2(vec2(6.0, 0.0)), t.hover);
     }
     let y = rect.center().y;
 
     // Status letter in a small rounded square.
     let color = status_color(&t, code);
-    let badge = Rect::from_center_size(pos2(rect.left() + 18.0 + shift, y), vec2(16.0, 16.0));
-    painter.rect_filled(badge, CornerRadius::same(3), color.gamma_multiply(0.22));
+    let badge = Rect::from_center_size(pos2(rect.left() + 20.0 + shift, y), vec2(16.0, 16.0));
+    painter.rect_filled(badge, CornerRadius::same(4), color.gamma_multiply(0.16));
     let letter = if code == '?' { 'A' } else { code };
     painter.text(
         badge.center(),
         Align2::CENTER_CENTER,
         letter.to_string(),
-        theme::semibold(10.5),
+        theme::semibold(11.0),
         color,
     );
 
     // Right edge first, so the name is clipped before it.
-    let mut right = rect.right() - 8.0;
+    let mut right = rect.right() - 12.0;
     let mut button = None;
     match extra {
         RowExtra::Stats(added, removed) => {
@@ -318,7 +314,7 @@ pub fn file_row_in(
         None => ("", path),
     };
     let text_clip = Rect::from_min_max(
-        pos2(rect.left() + 32.0 + shift, rect.top()),
+        pos2(rect.left() + 36.0 + shift, rect.top()),
         pos2(right, rect.bottom()),
     );
     let tp = painter.with_clip_rect(text_clip);
@@ -326,7 +322,7 @@ pub fn file_row_in(
         pos2(text_clip.left(), y),
         Align2::LEFT_CENTER,
         name,
-        egui::FontId::proportional(12.5),
+        egui::FontId::proportional(13.0),
         t.text,
     );
     let mut faint = String::new();
@@ -343,7 +339,7 @@ pub fn file_row_in(
             pos2(name_rect.right() + 8.0, y),
             Align2::LEFT_CENTER,
             faint,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(12.0),
             t.text_faint,
         );
     }
@@ -652,7 +648,24 @@ pub fn slider(
     const KNOB: f32 = 7.0;
     let t = Tokens::get(ui.ctx());
     let (min, max) = (*range.start(), *range.end());
+    let number = |ui: &mut Ui, value: &mut f32| {
+        let drag = egui::DragValue::new(value)
+            .range(min..=max)
+            .speed(step.max(0.01));
+        ui.add(match unit {
+            SliderUnit::Percent => drag
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                .custom_parser(|s| {
+                    let n: f64 = s.trim().trim_end_matches('%').trim().parse().ok()?;
+                    Some(n / 100.0)
+                }),
+            SliderUnit::Suffix(suffix) => drag.suffix(suffix),
+        })
+    };
+    // Always the slider, then its number, also where the layout runs right to left.
+    let backwards = ui.layout().prefer_right_to_left();
     ui.horizontal(|ui| {
+        let first = backwards.then(|| number(ui, value));
         let size = vec2(ui.spacing().slider_width, ui.spacing().interact_size.y);
         let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let resp_hover = resp.clone();
@@ -684,19 +697,11 @@ pub fn slider(
         p.circle_filled(pos2(x, y), if lifted { KNOB + 1.0 } else { KNOB }, t.accent);
         let resp = resp.on_hover_cursor(egui::CursorIcon::Grab);
 
-        let mut drag = egui::DragValue::new(value)
-            .range(min..=max)
-            .speed(step.max(0.01));
-        drag = match unit {
-            SliderUnit::Percent => drag
-                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                .custom_parser(|s| {
-                    let n: f64 = s.trim().trim_end_matches('%').trim().parse().ok()?;
-                    Some(n / 100.0)
-                }),
-            SliderUnit::Suffix(suffix) => drag.suffix(suffix),
+        let number = match first {
+            Some(resp) => resp,
+            None => number(ui, value),
         };
-        resp | ui.add(drag)
+        resp | number
     })
     .inner
 }

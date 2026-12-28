@@ -2813,7 +2813,7 @@ impl RepoTab {
             .show(ui, |ui| self.toolbar(ui, &mut acts));
         egui::Panel::left("repo_branches")
             .resizable(true)
-            .default_size(270.0)
+            .default_size(256.0)
             .size_range(170.0..=520.0)
             .frame(
                 egui::Frame::new()
@@ -2984,82 +2984,7 @@ impl RepoTab {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                // The status text goes first, so at the narrowest window it
-                // is what is cut.
-                if let Some((msg, is_err)) = &self.status {
-                    let color = if *is_err { t.danger } else { t.text_dim };
-                    let first_line = headline(msg);
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(first_line).color(color)).truncate(),
-                    )
-                    .on_hover_text(msg.as_str());
-                }
-                if let Some(op) = &self.busy_op {
-                    ui.label(egui::RichText::new(format!("{op}…")).color(t.text_dim));
-                    ui.spinner();
-                } else if self.loading {
-                    ui.spinner();
-                }
-                if icons::ghost_icon(ui, "undo-2", &undo_tip, false, undo_enabled).clicked() {
-                    acts.push(Action::Undo);
-                }
-                if icons::ghost_icon(ui, "redo-2", &redo_tip, false, redo_enabled).clicked() {
-                    acts.push(Action::Redo);
-                }
-                if icons::ghost_icon(ui, "cloud-download", &fetched, false, idle && has_remote)
-                    .clicked()
-                {
-                    acts.push(Action::Fetch);
-                }
-                // Pull then Push, in that order and in those places.
-                if icons::button(
-                    ui,
-                    icons::ButtonKind::Neutral,
-                    icons::ButtonSpec::new("Pull")
-                        .icon("arrow-down-to-line")
-                        .badge(behind)
-                        .enabled(idle && has_remote),
-                )
-                .on_hover_text("Fast-forward the current branch (git pull --ff-only)")
-                .clicked()
-                {
-                    acts.push(Action::Pull);
-                }
-                if icons::button(
-                    ui,
-                    icons::ButtonKind::Neutral,
-                    icons::ButtonSpec::new("Push")
-                        .icon("arrow-up-from-line")
-                        .badge(ahead)
-                        .enabled(idle && has_remote),
-                )
-                .on_hover_text("Push the current branch (publishes it if it has no upstream yet)")
-                .clicked()
-                {
-                    acts.push(Action::Push);
-                }
-                if icons::ghost_icon(
-                    ui,
-                    "search",
-                    "Search commits (Ctrl+F)",
-                    self.search.open,
-                    true,
-                )
-                .clicked()
-                {
-                    acts.push(Action::ToggleSearch);
-                }
-                if icons::ghost_icon(
-                    ui,
-                    "square-terminal",
-                    "Terminal in the repository folder",
-                    self.terminal_open,
-                    true,
-                )
-                .clicked()
-                {
-                    acts.push(Action::ToggleTerminal);
-                }
+                // This layout runs right to left: the first control added is the rightmost.
                 let more = icons::ghost_icon(ui, "ellipsis", "", false, true);
                 egui::Popup::menu(&more)
                     .style(crate::theme::menu_style)
@@ -3095,6 +3020,82 @@ impl RepoTab {
                             }
                         });
                     });
+                if icons::ghost_icon(
+                    ui,
+                    "square-terminal",
+                    "Terminal in the repository folder",
+                    self.terminal_open,
+                    true,
+                )
+                .clicked()
+                {
+                    acts.push(Action::ToggleTerminal);
+                }
+                if icons::ghost_icon(
+                    ui,
+                    "search",
+                    "Search commits (Ctrl+F)",
+                    self.search.open,
+                    true,
+                )
+                .clicked()
+                {
+                    acts.push(Action::ToggleSearch);
+                }
+                if icons::button(
+                    ui,
+                    icons::ButtonKind::Neutral,
+                    icons::ButtonSpec::new("Push")
+                        .icon("arrow-up-from-line")
+                        .badge(ahead)
+                        .enabled(idle && has_remote),
+                )
+                .on_hover_text("Push the current branch (publishes it if it has no upstream yet)")
+                .clicked()
+                {
+                    acts.push(Action::Push);
+                }
+                // Pull then Push, in that order and in those places.
+                if icons::button(
+                    ui,
+                    icons::ButtonKind::Neutral,
+                    icons::ButtonSpec::new("Pull")
+                        .icon("arrow-down-to-line")
+                        .badge(behind)
+                        .enabled(idle && has_remote),
+                )
+                .on_hover_text("Fast-forward the current branch (git pull --ff-only)")
+                .clicked()
+                {
+                    acts.push(Action::Pull);
+                }
+                if icons::ghost_icon(ui, "cloud-download", &fetched, false, idle && has_remote)
+                    .clicked()
+                {
+                    acts.push(Action::Fetch);
+                }
+                if icons::ghost_icon(ui, "redo-2", &redo_tip, false, redo_enabled).clicked() {
+                    acts.push(Action::Redo);
+                }
+                if icons::ghost_icon(ui, "undo-2", &undo_tip, false, undo_enabled).clicked() {
+                    acts.push(Action::Undo);
+                }
+                // The status text goes first, so at the narrowest window it
+                // is what is cut.
+                if let Some((msg, is_err)) = &self.status {
+                    let color = if *is_err { t.danger } else { t.text_dim };
+                    let first_line = headline(msg);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(first_line).color(color)).truncate(),
+                    )
+                    .on_hover_text(msg.as_str());
+                }
+                if let Some(op) = &self.busy_op {
+                    ui.label(egui::RichText::new(format!("{op}…")).color(t.text_dim));
+                    ui.spinner();
+                } else if self.loading {
+                    ui.spinner();
+                }
             });
         });
     }

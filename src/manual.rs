@@ -31,7 +31,7 @@ const FEATURES: &[(&str, &[&str])] = &[
             "Every branch with its pill on its latest commit: solid for the checked-out one, a laptop when it is local, a cloud when a remote has it.",
             "Double-click a pill to check that branch out; hover +N to see every branch of the commit, and right-click any of them.",
             "A pill too narrow for its name shows it whole while the pointer is on it.",
-            "The Uncommitted changes row stays on top while the history scrolls, and every other row is a shade darker (both can be turned off in Settings).",
+            "The Uncommitted changes row stays on top while the history scrolls, which can be turned off in Settings › Graph. There you can also shade every other row.",
             "Drag the bars between the column headers to resize the columns; double-click the graph's bar to fit it to its lanes again.",
             "Double-click a branch's pill further on than the branch (its remote, say) to move the branch there: your uncommitted changes are stashed and brought back on top. When the two have diverged, the toolbar offers to rebase, merge or reset instead.",
             "Hover a branch in the left pane for its eye: hide it from the graph, or right-click it and Solo to draw only that one. The section headers count how many are shown; the toolbar says how many are hidden and shows them all again on a click.",
@@ -138,7 +138,7 @@ pub fn ui(ui: &mut Ui) {
         ui.add_space(10.0);
         ui.label(
             RichText::new(text.to_uppercase())
-                .font(theme::semibold(10.5))
+                .font(theme::semibold(11.0))
                 .color(t.text_faint),
         );
         ui.add_space(2.0);
@@ -196,6 +196,6 @@ fn key_chip(ui: &mut Ui, keys: &str) {
         .corner_radius(t.radius_sm)
         .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(keys).font(theme::mono(11.5)).color(t.text));
+            ui.label(RichText::new(keys).font(theme::mono(12.0)).color(t.text));
         });
 }
