@@ -473,49 +473,6 @@ pub fn tab_bar(ui: &mut Ui, labels: &[&str], selected: usize, dialog: bool) -> u
     out
 }
 
-/// A single-line input: `field` fill, 1 px `field_border`, radius 8. On focus the
-/// border becomes `accent_ink` (egui's own active stroke is `accent`, which is too
-/// pale for a small border in the light theme), so the frame is rebuilt each frame
-/// from whether the field had focus last frame. `frame` overrides the box — the
-/// palette's input sits on its surface with no box of its own. `hint` is shown in
-/// `text_faint` until there is text. Phase 8's palette is its first caller; until then
-/// only the tests exercise it.
-#[cfg(test)]
-pub fn input(
-    ui: &mut Ui,
-    text: &mut String,
-    hint: &str,
-    dialog: bool,
-    frame: Option<egui::Frame>,
-) -> Response {
-    let t = Tokens::get(ui.ctx());
-    let id = ui.next_auto_id();
-    let focused = ui.memory(|mem| mem.has_focus(id));
-    let radius = CornerRadius::same(t.radius as u8);
-    let edit = egui::TextEdit::singleline(text)
-        .id(id)
-        .hint_text(egui::RichText::new(hint).color(t.text_faint))
-        .text_color(t.text)
-        .font(egui::FontId::proportional(13.0))
-        .margin(egui::Margin::symmetric(10, 6))
-        .frame(frame.unwrap_or_else(|| {
-            egui::Frame::new()
-                .fill(t.field)
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    if focused {
-                        t.accent_ink
-                    } else {
-                        t.field_border
-                    },
-                ))
-                .corner_radius(radius)
-                .inner_margin(egui::Margin::ZERO)
-        }))
-        .min_size(vec2(0.0, button_height(dialog)));
-    ui.add(edit)
-}
-
 /// A 32×16 pill switch: `text_faint` at 30 % with a 12 px knob, `accent` when on.
 pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
     let t = Tokens::get(ui.ctx());
@@ -634,23 +591,7 @@ pub fn tag(
 ) -> Response {
     let t = Tokens::get(ui.ctx());
     let font = theme::medium(12.0);
-    let text_color = if solid {
-        if luma(color) > 0.45 {
-            Color32::from_rgb(10, 10, 10)
-        } else {
-            Color32::WHITE
-        }
-    } else {
-        move_toward(
-            color,
-            if t.kind == theme::ThemeKind::Dark {
-                Color32::WHITE
-            } else {
-                Color32::BLACK
-            },
-            0.35,
-        )
-    };
+    let text_color = tag_text_color(&t, color, solid);
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font, text_color);
@@ -691,6 +632,31 @@ pub fn tag(
         text_color,
     );
     resp
+}
+
+/// The ink for a tag in `color`: for a solid fill, near-black on bright fills and white
+/// on dark ones; otherwise the colour moved 35 % toward the page — white in dark themes,
+/// black in light ones — so every lane keeps contrast above 4.5:1. `graph_view`'s
+/// `ref_pill` and `+N` tag paint at a fixed place instead of through [`tag`], but take their
+/// ink here so both agree.
+pub fn tag_text_color(t: &Tokens, color: Color32, solid: bool) -> Color32 {
+    if solid {
+        if luma(color) > 0.45 {
+            Color32::from_rgb(10, 10, 10)
+        } else {
+            Color32::WHITE
+        }
+    } else {
+        move_toward(
+            color,
+            if t.kind == theme::ThemeKind::Dark {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            },
+            0.35,
+        )
+    }
 }
 
 /// The relative luminance of a colour, 0 to 1. Moved here from `with_vscode`, which
@@ -807,26 +773,6 @@ mod tests {
             ));
         });
         assert_eq!(got, Some(1));
-    }
-
-    #[test]
-    fn input_renders_and_keeps_its_text() {
-        let ctx = egui::Context::default();
-        crate::theme::install_fonts(&ctx);
-        let mut text = String::from("main");
-        frame(&ctx, |ui| {
-            input(ui, &mut text, "Filter…", false, None);
-            input(ui, &mut text, "Filter…", true, None);
-            // The palette form: no box of its own.
-            input(
-                ui,
-                &mut text,
-                "Type a command…",
-                false,
-                Some(egui::Frame::new()),
-            );
-        });
-        assert_eq!(text, "main");
     }
 
     #[test]

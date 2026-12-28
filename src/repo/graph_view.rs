@@ -1002,7 +1002,7 @@ impl RepoTab {
                 .ctx()
                 .pointer_hover_pos()
                 .is_some_and(|p| pill.contains(p) && ui.clip_rect().contains(p));
-            if pointer_on && pill_width(&rp, first, has_pr) > pill.width() + 0.5 {
+            if pointer_on && pill_width(&rp, t.text, first, has_pr) > pill.width() + 0.5 {
                 let layer = egui::LayerId::new(
                     egui::Order::Foreground,
                     ui.id().with(("pill-whole", &commit.hash)),
@@ -1044,15 +1044,7 @@ impl RepoTab {
             if more > 0 {
                 // A tag in the row's lane, like the row's first pill.
                 let r = Rect::from_min_size(pos2(end + 3.0, mid - 9.0), vec2(more_w - 3.0, 18.0));
-                let ink = icons::move_toward(
-                    row_color,
-                    if t.kind == theme::ThemeKind::Dark {
-                        Color32::WHITE
-                    } else {
-                        Color32::BLACK
-                    },
-                    0.35,
-                );
+                let ink = icons::tag_text_color(&t, row_color, false);
                 rp.rect_filled(r, 9.0, icons::faded(row_color, 0.14));
                 rp.rect_stroke(
                     r,
@@ -1466,23 +1458,7 @@ fn ref_pill(
     } else {
         theme::medium(11.0)
     };
-    let text_color = if badge.head {
-        if icons::luma(color) > 0.45 {
-            Color32::from_rgb(10, 10, 10)
-        } else {
-            Color32::WHITE
-        }
-    } else {
-        icons::move_toward(
-            color,
-            if t.kind == theme::ThemeKind::Dark {
-                Color32::WHITE
-            } else {
-                Color32::BLACK
-            },
-            0.35,
-        )
-    };
+    let text_color = icons::tag_text_color(&t, color, badge.head);
     let (lead, trail) = pill_parts(badge, pr);
     let icons_w = (lead.len() + trail.len()) as f32 * PILL_ICON;
     let text_room = (max_w - 12.0 - icons_w).max(16.0);
@@ -1532,14 +1508,15 @@ fn ref_pill(
     r
 }
 
-/// How wide `badge`'s tag is with its whole name.
-fn pill_width(painter: &egui::Painter, badge: &Badge, pr: bool) -> f32 {
+/// How wide `badge`'s tag is with its whole name. The ink is only measured against:
+/// the width depends on the font, not on the colour.
+fn pill_width(painter: &egui::Painter, ink: Color32, badge: &Badge, pr: bool) -> f32 {
     let font = if badge.head {
         theme::semibold(11.0)
     } else {
         theme::medium(11.0)
     };
-    let text = painter.layout_no_wrap(badge.label.clone(), font, Color32::WHITE);
+    let text = painter.layout_no_wrap(badge.label.clone(), font, ink);
     let (lead, trail) = pill_parts(badge, pr);
     text.size().x + 12.0 + (lead.len() + trail.len()) as f32 * PILL_ICON
 }

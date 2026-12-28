@@ -23,8 +23,8 @@ impl RepoTab {
     pub(super) fn sidebar(&mut self, ui: &mut Ui, acts: &mut Vec<Action>) {
         ui.add_space(12.0);
         // The filter is the pane's header now: one full-width input, the search icon
-        // inside it and the text indented past it. Its frame mirrors `icons::input`
-        // (rebuilt each frame from whether the field had focus last frame).
+        // inside it and the text indented past it. Its frame is rebuilt each frame
+        // from whether the field had focus last frame.
         let t = Tokens::get(ui.ctx());
         let id = ui.next_auto_id();
         let focused = ui.memory(|mem| mem.has_focus(id));

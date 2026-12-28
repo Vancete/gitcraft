@@ -115,7 +115,7 @@ pub fn menu(ui: &mut Ui, look: &TabLook) -> Option<TabLook> {
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(14, 8))
         .show(ui, |ui| {
-            heading(ui, "ICON");
+            heading(ui, "Icon");
             for row in ICONS.chunks(8) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -150,7 +150,7 @@ pub fn menu(ui: &mut Ui, look: &TabLook) -> Option<TabLook> {
             }
 
             ui.add_space(6.0);
-            heading(ui, "HIGHLIGHT");
+            heading(ui, "Highlight");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for color in TabColor::ALL {

@@ -356,51 +356,6 @@ pub fn file_row_in(
     FileRowResponse { row, button }
 }
 
-/// A ghost button (no fill or border at rest, `text_dim`). [`icons::button`] with
-/// [`icons::ButtonKind::Ghost`]. Until later phases call it, only the tests do.
-#[cfg(test)]
-pub fn ghost_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    icons::button(
-        ui,
-        icons::ButtonKind::Ghost,
-        icons::ButtonSpec::new(text).enabled(enabled),
-    )
-}
-
-/// A danger button (translucent `danger`, `danger` text). [`icons::button`] with
-/// [`icons::ButtonKind::Danger`]. Until later phases call it, only the tests do.
-#[cfg(test)]
-pub fn danger_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    icons::button(
-        ui,
-        icons::ButtonKind::Danger,
-        icons::ButtonSpec::new(text).enabled(enabled),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One frame of a context with the app fonts, draining the texture delta the
-    /// icon images leave behind.
-    fn frame(ctx: &egui::Context, f: impl FnMut(&mut Ui)) {
-        let mut out = ctx.run_ui(egui::RawInput::default(), f);
-        out.textures_delta.clear();
-    }
-
-    #[test]
-    fn ghost_and_danger_buttons_render_at_the_header_height() {
-        let ctx = egui::Context::default();
-        crate::theme::install_fonts(&ctx);
-        frame(&ctx, |ui| {
-            assert_eq!(ghost_button(ui, "Stage all", true).rect.height(), 28.0);
-            assert_eq!(danger_button(ui, "Discard", true).rect.height(), 28.0);
-            assert_eq!(ghost_button(ui, "Stage all", false).rect.height(), 28.0);
-        });
-    }
-}
-
 /// A primary (accent-filled) button. [`icons::button`] with [`icons::ButtonKind::Primary`],
 /// kept for the callers still painting their own layout around it.
 pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool, width: f32) -> Response {
