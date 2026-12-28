@@ -145,14 +145,14 @@ pub fn section_with_button(
         ui,
         Rect::from_center_size(pos2(rect.left() + 16.0, y), vec2(16.0, 16.0)),
         section.icon,
-        13.0,
+        14.0,
         if hovered { t.text } else { t.text_dim },
     );
     let text = ui.painter().text(
         pos2(rect.left() + 28.0, y),
         Align2::LEFT_CENTER,
         title,
-        theme::medium(12.0),
+        theme::semibold(14.0),
         if hovered { t.text } else { t.text_dim },
     );
     // The count sits by its label; the right edge belongs to the chevron, in one column
