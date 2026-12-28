@@ -87,7 +87,10 @@ impl RepoTab {
                     let count = self.visible_count(local.iter().map(|b| local_ref(&b.name)));
                     let (open, add) = widgets::section_with_button(
                         ui,
-                        "local",
+                        widgets::Section {
+                            id: "local",
+                            icon: "git-branch",
+                        },
                         "Local",
                         count,
                         true,
@@ -154,7 +157,17 @@ impl RepoTab {
                 // Tags has no `+`, so with no match under a filter it hides too.
                 // Otherwise it shows its header alone, like every empty section.
                 if (filter.is_empty() || !tags.is_empty())
-                    && widgets::section(ui, "tags", "Tags", tags.len(), false, !filter.is_empty())
+                    && widgets::section(
+                        ui,
+                        widgets::Section {
+                            id: "tags",
+                            icon: "tag",
+                        },
+                        "Tags",
+                        tags.len(),
+                        false,
+                        !filter.is_empty(),
+                    )
                 {
                     for tag in tags {
                         let r = plain_row(ui, "tag", &tag.name, "");
@@ -579,7 +592,10 @@ impl RepoTab {
         let t = Tokens::get(ui.ctx());
         let (open, add) = widgets::section_with_button(
             ui,
-            "remotes",
+            widgets::Section {
+                id: "remotes",
+                icon: "cloud",
+            },
             "Remotes",
             self.remotes.len(),
             false,
@@ -822,7 +838,10 @@ impl RepoTab {
         let t = Tokens::get(ui.ctx());
         let (open, add) = widgets::section_with_button(
             ui,
-            "stashes",
+            widgets::Section {
+                id: "stashes",
+                icon: "archive",
+            },
             "Stashes",
             self.stashes.len(),
             false,
@@ -888,7 +907,17 @@ impl RepoTab {
             crate::forge::Forge::GitHub => "Pull requests",
             crate::forge::Forge::GitLab => "Merge requests",
         };
-        if !widgets::section(ui, "prs", title, self.prs.len(), false, false) {
+        if !widgets::section(
+            ui,
+            widgets::Section {
+                id: "prs",
+                icon: "git-pull-request",
+            },
+            title,
+            self.prs.len(),
+            false,
+            false,
+        ) {
             return;
         }
         if let Some(err) = &self.pr_error {
@@ -1075,7 +1104,10 @@ impl RepoTab {
         let t = Tokens::get(ui.ctx());
         let (open, add) = widgets::section_with_button(
             ui,
-            "worktrees",
+            widgets::Section {
+                id: "worktrees",
+                icon: "folder-tree",
+            },
             "Worktrees",
             self.worktrees.len(),
             false,

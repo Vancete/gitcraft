@@ -97,18 +97,24 @@ pub fn header_separator(ui: &mut Ui) {
     ui.painter().rect_filled(rect, 0.0, t.separator);
 }
 
-/// A collapsible section header: label, chevron right after it, count at the right
-/// edge. Returns whether it is open. While `filtering`, the section is forced open
+/// A section's identity: its state key and the icon painted before its label.
+pub struct Section {
+    pub id: &'static str,
+    pub icon: &'static str,
+}
+
+/// A collapsible section header: icon and label, chevron right after it, count at the
+/// right edge. Returns whether it is open. While `filtering`, the section is forced open
 /// regardless of what was remembered.
 pub fn section(
     ui: &mut Ui,
-    id: &str,
+    section: Section,
     title: &str,
     count: impl std::fmt::Display,
     default_open: bool,
     filtering: bool,
 ) -> bool {
-    section_with_button(ui, id, title, count, default_open, filtering, None).0
+    section_with_button(ui, section, title, count, default_open, filtering, None).0
 }
 
 /// [`section`] with a `+` button on the header, left of the count. The button only shows
@@ -116,7 +122,7 @@ pub fn section(
 /// (open, button clicked).
 pub fn section_with_button(
     ui: &mut Ui,
-    id: &str,
+    section: Section,
     title: &str,
     count: impl std::fmt::Display,
     default_open: bool,
@@ -125,7 +131,7 @@ pub fn section_with_button(
 ) -> (bool, bool) {
     let t = Tokens::get(ui.ctx());
     ui.add_space(12.0);
-    let id = ui.id().with(("section", id));
+    let id = ui.id().with(("section", section.id));
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(default_open);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     if resp.clicked() {
@@ -135,8 +141,15 @@ pub fn section_with_button(
     let open = open || filtering;
     let y = rect.center().y;
     let hovered = resp.hovered() || resp.has_focus();
+    icons::paint(
+        ui,
+        Rect::from_center_size(pos2(rect.left() + 16.0, y), vec2(16.0, 16.0)),
+        section.icon,
+        13.0,
+        if hovered { t.text } else { t.text_dim },
+    );
     let text = ui.painter().text(
-        pos2(rect.left() + 8.0, y),
+        pos2(rect.left() + 28.0, y),
         Align2::LEFT_CENTER,
         title,
         theme::medium(12.0),
