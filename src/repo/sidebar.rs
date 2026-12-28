@@ -89,7 +89,7 @@ impl RepoTab {
                         ui,
                         widgets::Section {
                             id: "local",
-                            icon: "git-branch",
+                            icon: "laptop",
                         },
                         "Local",
                         count,
