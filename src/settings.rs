@@ -106,7 +106,7 @@ impl Default for Settings {
             diff_whole_file: false,
             files_as_tree: false,
             pin_changes: true,
-            zebra_rows: true,
+            zebra_rows: false,
             branch_folders: true,
             auto_fetch_minutes: 10,
             gh_sign_in: true,
