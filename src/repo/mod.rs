@@ -2935,6 +2935,7 @@ impl RepoTab {
                     icons::ButtonSpec::new(branch)
                         .icon("git-branch")
                         .chevron()
+                        .max_width(240.0)
                         .enabled(idle),
                 )
                 .on_hover_text("Check out a branch (Ctrl+P)")

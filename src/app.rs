@@ -1013,7 +1013,7 @@ impl App {
                 ui.set_width(460.0);
                 ui.label(RichText::new("Clone repository").font(theme::semibold(16.0)));
                 ui.add_space(10.0);
-                ui.label(RichText::new("URL").color(t.text_dim).small());
+                ui.label(RichText::new("Url").color(t.text_dim).small());
                 let url = crate::icons::field(egui::TextEdit::singleline(&mut form.url)
                         .hint_text("https://github.com/user/repo.git")
                         .desired_width(f32::INFINITY)

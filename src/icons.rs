@@ -192,7 +192,8 @@ pub fn button_height(dialog: bool) -> f32 {
 
 /// What a painted [`button`] shows, apart from its kind: optional leading icon, optional
 /// right-hand badge (a pull/push count), an optional chevron after the label, the 32-high
-/// dialog height, and an optional minimum width (a full-width commit button).
+/// dialog height, an optional minimum width (a full-width commit button) and an optional
+/// maximum width, past which a long label is cut with `…` (the branch switcher).
 pub struct ButtonSpec<'a> {
     pub label: &'a str,
     pub icon: Option<&'a str>,
@@ -201,6 +202,7 @@ pub struct ButtonSpec<'a> {
     pub dialog: bool,
     pub enabled: bool,
     pub min_width: Option<f32>,
+    pub max_width: Option<f32>,
 }
 
 impl<'a> ButtonSpec<'a> {
@@ -214,6 +216,7 @@ impl<'a> ButtonSpec<'a> {
             dialog: false,
             enabled: true,
             min_width: None,
+            max_width: None,
         }
     }
 
@@ -247,6 +250,11 @@ impl<'a> ButtonSpec<'a> {
         self.min_width = Some(width);
         self
     }
+
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = Some(width);
+        self
+    }
 }
 
 /// The shared button for every later phase: painted by hand at a fixed size, so hovering
@@ -269,6 +277,7 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
         dialog,
         enabled,
         min_width,
+        max_width,
     } = spec;
     let height = button_height(dialog);
     let (text_color, icon_color) = match kind {
@@ -303,7 +312,7 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
     } else {
         Some(
             ui.painter()
-                .layout_no_wrap(label.to_owned(), font, text_color),
+                .layout_no_wrap(label.to_owned(), font.clone(), text_color),
         )
     };
     let badge_galley = match badge {
@@ -325,7 +334,20 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
         + galley.as_ref().map_or(0.0, |g| g.size().x)
         + if chevron { GAP + 12.0 } else { 0.0 }
         + badge_width;
-    let width = min_width.unwrap_or(0.0).max(PAD + content + PAD);
+    let mut width = min_width.unwrap_or(0.0).max(PAD + content + PAD);
+    let mut galley = galley;
+    // Past the cap the label is cut with `…` rather than letting a long branch name
+    // push the controls on the right out of the row. The cap leaves room for the
+    // icon, chevron and badge, which keep their full width.
+    if let (Some(g), Some(cap)) = (&galley, max_width)
+        && width > cap
+    {
+        let chrome = PAD * 2.0 + content - g.size().x;
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, text_color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((cap - chrome).max(16.0));
+        galley = Some(ui.painter().layout_job(job));
+        width = cap;
+    }
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let radius = CornerRadius::same(t.radius as u8);
     match kind {
@@ -380,8 +402,13 @@ pub fn button(ui: &mut Ui, kind: ButtonKind, spec: ButtonSpec) -> Response {
         }
     }
     let y = rect.center().y;
-    // Centred, so a full-width button reads as a button.
-    let mut x = rect.center().x - content / 2.0;
+    // Centred, so a full-width button reads as a button. A cut label keeps the
+    // same chrome, so the offset follows the galley actually painted.
+    let painted = icon.map_or(0.0, |_| ICON + GAP)
+        + galley.as_ref().map_or(0.0, |g| g.size().x)
+        + if chevron { GAP + 12.0 } else { 0.0 }
+        + badge_width;
+    let mut x = rect.center().x - painted / 2.0;
     if let Some(name) = icon {
         paint(
             ui,

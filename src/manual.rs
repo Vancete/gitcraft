@@ -137,7 +137,7 @@ pub fn ui(ui: &mut Ui) {
     let heading = |ui: &mut Ui, text: &str| {
         ui.add_space(10.0);
         ui.label(
-            RichText::new(text.to_uppercase())
+            RichText::new(text)
                 .font(theme::semibold(11.0))
                 .color(t.text_faint),
         );

@@ -659,7 +659,7 @@ impl RepoTab {
                     labelled(ui, "Name", &t);
                     field(ui, name, "origin", focus);
                     ui.add_space(4.0);
-                    labelled(ui, "URL", &t);
+                    labelled(ui, "Url", &t);
                     crate::icons::field(egui::TextEdit::singleline(url)
                             .id_salt("remote-url")
                             .hint_text("https://github.com/user/repo.git")
