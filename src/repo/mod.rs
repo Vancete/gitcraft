@@ -2815,7 +2815,11 @@ impl RepoTab {
             .resizable(true)
             .default_size(270.0)
             .size_range(170.0..=520.0)
-            .frame(egui::Frame::new().fill(t.sidebar))
+            .frame(
+                egui::Frame::new()
+                    .fill(t.sidebar)
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
+            )
             .show(ui, |ui| self.sidebar(ui, &mut acts));
         egui::Panel::right("repo_detail")
             .resizable(true)

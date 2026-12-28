@@ -38,32 +38,33 @@ pub fn panel_header(ui: &mut Ui, title: &str, add_buttons: impl FnOnce(&mut Ui))
 }
 
 /// A collapsible section header: label, chevron right after it, count at the right
-/// edge. Returns whether it is open.
+/// edge. Returns whether it is open. While `filtering`, the section is forced open
+/// regardless of what was remembered.
 pub fn section(
     ui: &mut Ui,
     id: &str,
-    _icon: &str,
     title: &str,
     count: impl std::fmt::Display,
     default_open: bool,
+    filtering: bool,
 ) -> bool {
-    section_with_button(ui, id, _icon, title, count, default_open, None).0
+    section_with_button(ui, id, title, count, default_open, filtering, None).0
 }
 
 /// [`section`] with a `+` button on the header, left of the count. The button only shows
 /// while the header is hovered or focused, so a resting sidebar stays quiet. Returns
-/// (open, button clicked). The `icon` parameter is kept for the existing callers; the
-/// new header has no section icon.
+/// (open, button clicked).
 pub fn section_with_button(
     ui: &mut Ui,
     id: &str,
-    _icon: &str,
     title: &str,
     count: impl std::fmt::Display,
     default_open: bool,
+    filtering: bool,
     button: Option<(&str, &str)>,
 ) -> (bool, bool) {
     let t = Tokens::get(ui.ctx());
+    ui.add_space(12.0);
     let id = ui.id().with(("section", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(default_open);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
@@ -71,9 +72,10 @@ pub fn section_with_button(
         open = !open;
         ui.data_mut(|d| d.insert_temp(id, open));
     }
+    let open = open || filtering;
     let y = rect.center().y;
     let text = ui.painter().text(
-        pos2(rect.left() + 12.0, y),
+        pos2(rect.left(), y),
         Align2::LEFT_CENTER,
         title,
         theme::medium(12.0),
@@ -91,7 +93,7 @@ pub fn section_with_button(
         t.text_faint,
     );
     let count = ui.painter().text(
-        pos2(rect.right() - 12.0, y),
+        pos2(rect.right(), y),
         Align2::RIGHT_CENTER,
         count.to_string(),
         theme::medium(11.0),
@@ -101,7 +103,10 @@ pub fn section_with_button(
     if let Some((icon, tooltip)) = button
         && (resp.hovered() || resp.has_focus())
     {
-        let x = (count.left() - 18.0).min(rect.right() - 24.0);
+        // Left of the count, but never over the label and chevron.
+        let x = (count.left() - 18.0)
+            .max(text.right() + 24.0)
+            .min(rect.right() - 24.0);
         let r = Rect::from_center_size(pos2(x, y), vec2(20.0, 20.0));
         clicked = section_add_button(ui, r, id.with("button"), icon, tooltip);
     }

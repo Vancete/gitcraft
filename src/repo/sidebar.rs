@@ -21,20 +21,54 @@ const ROW_H: f32 = widgets::ROW_H + 4.0;
 
 impl RepoTab {
     pub(super) fn sidebar(&mut self, ui: &mut Ui, acts: &mut Vec<Action>) {
+        ui.add_space(12.0);
+        // The filter is the pane's header now: one full-width input, the search icon
+        // inside it and the text indented past it. Its frame mirrors `icons::input`
+        // (rebuilt each frame from whether the field had focus last frame).
         let t = Tokens::get(ui.ctx());
-        widgets::panel_header(ui, "Branches", |_| {});
-        // Sized like the commit search bar (Ctrl+F).
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            icons::inline(ui, "search", 15.0, t.text_faint);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.branch_filter)
-                    .hint_text("Filter branches and tags")
-                    .desired_width(ui.available_width() - 10.0)
-                    .margin(egui::Margin::symmetric(8, 4)),
-            );
-        });
+        let id = ui.next_auto_id();
+        let focused = ui.memory(|mem| mem.has_focus(id));
+        let filter = ui.add(
+            egui::TextEdit::singleline(&mut self.branch_filter)
+                .id(id)
+                .hint_text(egui::RichText::new("Filter branches and tags").color(t.text_faint))
+                .text_color(t.text)
+                .font(egui::FontId::proportional(13.0))
+                .frame(
+                    egui::Frame::new()
+                        .fill(t.field)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if focused {
+                                t.accent_ink
+                            } else {
+                                t.field_border
+                            },
+                        ))
+                        .corner_radius(egui::CornerRadius::same(t.radius as u8))
+                        // With a custom frame, egui uses this as the text inset, not
+                        // the builder's `.margin`: the left room is for the search icon.
+                        .inner_margin(egui::Margin {
+                            left: 34,
+                            right: 10,
+                            top: 6,
+                            bottom: 6,
+                        }),
+                )
+                .min_size(vec2(ui.available_width(), 28.0)),
+        );
+        // The panel frame's 12 px margin is the first 12 px of the input's own rect;
+        // the icon sits inside the field, past it.
+        icons::paint(
+            ui,
+            Rect::from_center_size(
+                pos2(filter.rect.left() + 26.0, filter.rect.center().y),
+                vec2(14.0, 14.0),
+            ),
+            "search",
+            14.0,
+            t.text_faint,
+        );
         ui.add_space(8.0);
 
         let filter = self.branch_filter.to_lowercase();
@@ -48,60 +82,63 @@ impl RepoTab {
                 ui.spacing_mut().item_spacing.y = 0.0;
 
                 let local: Vec<&Branch> = self.refs.local.iter().filter(matches).collect();
-                let count = self.visible_count(local.iter().map(|b| local_ref(&b.name)));
-                let (open, add) = widgets::section_with_button(
-                    ui,
-                    "local",
-                    "laptop",
-                    "LOCAL",
-                    count,
-                    true,
-                    Some(("plus", "New branch at HEAD…")),
-                );
-                if add && idle && !self.refs.head.is_empty() {
-                    acts.push(Action::Dialog(Dialog::create_branch(
-                        &self.refs.head,
-                        "HEAD",
-                    )));
-                }
-                if open {
-                    let names: Vec<&str> = local.iter().map(|b| b.name.as_str()).collect();
-                    let folders = Settings::get(ui.ctx()).branch_folders;
-                    let current = self.refs.current.clone().unwrap_or_default();
-                    let mut closed: Option<usize> = None;
-                    for e in branch_tree::entries(&names, folders) {
-                        // Inside a closed folder: not drawn.
-                        if closed.is_some_and(|d| e.depth() > d) {
-                            continue;
-                        }
-                        closed = None;
-                        match e {
-                            Entry::Folder {
-                                path,
-                                name,
-                                depth,
-                                count,
-                            } => {
-                                let here = current.starts_with(&format!("{path}/"));
-                                let id =
-                                    ui.id().with(("branch-folder", &self.path, "local", &path));
-                                let shown = folder_row(
-                                    ui,
-                                    id,
-                                    &name,
-                                    34.0,
+                // A filter with no local match hides the section entirely.
+                if filter.is_empty() || !local.is_empty() {
+                    let count = self.visible_count(local.iter().map(|b| local_ref(&b.name)));
+                    let (open, add) = widgets::section_with_button(
+                        ui,
+                        "local",
+                        "Local",
+                        count,
+                        true,
+                        !filter.is_empty(),
+                        Some(("plus", "New branch at HEAD…")),
+                    );
+                    if add && idle && !self.refs.head.is_empty() {
+                        acts.push(Action::Dialog(Dialog::create_branch(
+                            &self.refs.head,
+                            "HEAD",
+                        )));
+                    }
+                    if open {
+                        let names: Vec<&str> = local.iter().map(|b| b.name.as_str()).collect();
+                        let folders = Settings::get(ui.ctx()).branch_folders;
+                        let current = self.refs.current.clone().unwrap_or_default();
+                        let mut closed: Option<usize> = None;
+                        for e in branch_tree::entries(&names, folders) {
+                            // Inside a closed folder: not drawn.
+                            if closed.is_some_and(|d| e.depth() > d) {
+                                continue;
+                            }
+                            closed = None;
+                            match e {
+                                Entry::Folder {
+                                    path,
+                                    name,
                                     depth,
                                     count,
-                                    here,
-                                    !filter.is_empty(),
-                                );
-                                if !shown {
-                                    closed = Some(depth);
+                                } => {
+                                    let here = current.starts_with(&format!("{path}/"));
+                                    let id =
+                                        ui.id().with(("branch-folder", &self.path, "local", &path));
+                                    let shown = folder_row(
+                                        ui,
+                                        id,
+                                        &name,
+                                        22.0,
+                                        depth,
+                                        count,
+                                        here,
+                                        !filter.is_empty(),
+                                    );
+                                    if !shown {
+                                        closed = Some(depth);
+                                    }
                                 }
-                            }
-                            Entry::Branch { index, name, depth } => {
-                                if let Some(b) = local.get(index) {
-                                    self.local_branch_row(ui, acts, b, &name, depth, idle);
+                                Entry::Branch { index, name, depth } => {
+                                    if let Some(b) = local.get(index) {
+                                        self.local_branch_row(ui, acts, b, &name, depth, idle);
+                                    }
                                 }
                             }
                         }
@@ -114,8 +151,10 @@ impl RepoTab {
                 self.pr_section(ui, acts, idle);
 
                 let tags: Vec<&Branch> = self.refs.tags.iter().filter(matches).collect();
-                if !tags.is_empty()
-                    && widgets::section(ui, "tags", "tag", "TAGS", tags.len(), false)
+                // Tags has no `+`, so with no match under a filter it hides too.
+                // Otherwise it shows its header alone, like every empty section.
+                if (filter.is_empty() || !tags.is_empty())
+                    && widgets::section(ui, "tags", "Tags", tags.len(), false, !filter.is_empty())
                 {
                     for tag in tags {
                         let r = plain_row(ui, "tag", &tag.name, "");
@@ -526,14 +565,25 @@ impl RepoTab {
     }
 
     fn remotes_section(&self, ui: &mut Ui, acts: &mut Vec<Action>, idle: bool, filter: &str) {
+        // A filter with no remote match hides the section entirely.
+        if !filter.is_empty()
+            && !self
+                .refs
+                .remotes
+                .iter()
+                .flat_map(|(_, list)| list.iter())
+                .any(|b| b.name.to_lowercase().contains(filter))
+        {
+            return;
+        }
         let t = Tokens::get(ui.ctx());
         let (open, add) = widgets::section_with_button(
             ui,
             "remotes",
-            "cloud",
-            "REMOTES",
+            "Remotes",
             self.remotes.len(),
-            true,
+            false,
+            !filter.is_empty(),
             Some(("plus", "Add a remote…")),
         );
         if add && idle {
@@ -564,7 +614,7 @@ impl RepoTab {
             let (rect, r) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
             if r.hovered() {
-                ui.painter().rect_filled(rect, 0.0, t.hover);
+                widgets::row_highlight(ui, rect, t.hover);
             }
             if r.clicked() {
                 expanded = !expanded;
@@ -573,7 +623,7 @@ impl RepoTab {
             let y = rect.center().y;
             icons::paint(
                 ui,
-                Rect::from_center_size(pos2(rect.left() + 24.0, y), vec2(12.0, 12.0)),
+                Rect::from_center_size(pos2(rect.left() + 12.0, y), vec2(12.0, 12.0)),
                 if expanded {
                     "chevron-down"
                 } else {
@@ -584,14 +634,14 @@ impl RepoTab {
             );
             icons::paint(
                 ui,
-                Rect::from_center_size(pos2(rect.left() + 40.0, y), vec2(14.0, 14.0)),
+                Rect::from_center_size(pos2(rect.left() + 28.0, y), vec2(14.0, 14.0)),
                 "cloud",
                 13.0,
                 t.icon,
             );
             let p = ui.painter_at(rect);
             p.text(
-                pos2(rect.left() + 54.0, y),
+                pos2(rect.left() + 42.0, y),
                 Align2::LEFT_CENTER,
                 &remote.name,
                 theme::medium(12.5),
@@ -663,7 +713,7 @@ impl RepoTab {
                             ui,
                             id,
                             &name,
-                            52.0,
+                            40.0,
                             depth,
                             count,
                             false,
@@ -773,10 +823,10 @@ impl RepoTab {
         let (open, add) = widgets::section_with_button(
             ui,
             "stashes",
-            "archive",
-            "STASHES",
+            "Stashes",
             self.stashes.len(),
-            true,
+            false,
+            false,
             Some(("plus", "Stash changes…")),
         );
         if add && idle && !self.work.is_clean() {
@@ -790,28 +840,28 @@ impl RepoTab {
             let (rect, r) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
             if self.stash_view == Some(i) {
-                ui.painter().rect_filled(rect, 0.0, t.row_selected);
+                widgets::row_highlight(ui, rect, t.row_selected);
             } else if r.hovered() {
-                ui.painter().rect_filled(rect, 0.0, t.hover);
+                widgets::row_highlight(ui, rect, t.hover);
             }
             let y = rect.center().y;
             icons::paint(
                 ui,
-                Rect::from_center_size(pos2(rect.left() + 34.0, y), vec2(16.0, 16.0)),
+                Rect::from_center_size(pos2(rect.left() + 22.0, y), vec2(16.0, 16.0)),
                 "archive",
                 13.0,
                 t.text_faint,
             );
             let p = ui.painter_at(rect);
             p.text(
-                pos2(rect.left() + 48.0, y - 7.0),
+                pos2(rect.left() + 36.0, y - 7.0),
                 Align2::LEFT_CENTER,
                 &stash.message,
                 egui::FontId::proportional(12.5),
                 t.text,
             );
             p.text(
-                pos2(rect.left() + 48.0, y + 8.0),
+                pos2(rect.left() + 36.0, y + 8.0),
                 Align2::LEFT_CENTER,
                 format!("{} · {}", stash.name, git::relative_time(stash.time, now)),
                 egui::FontId::proportional(11.0),
@@ -835,17 +885,17 @@ impl RepoTab {
         let Some(forge) = self.forge else { return };
         let t = Tokens::get(ui.ctx());
         let title = match forge {
-            crate::forge::Forge::GitHub => "PULL REQUESTS",
-            crate::forge::Forge::GitLab => "MERGE REQUESTS",
+            crate::forge::Forge::GitHub => "Pull requests",
+            crate::forge::Forge::GitLab => "Merge requests",
         };
-        if !widgets::section(ui, "prs", "git-pull-request", title, self.prs.len(), true) {
+        if !widgets::section(ui, "prs", title, self.prs.len(), false, false) {
             return;
         }
         if let Some(err) = &self.pr_error {
             let (rect, r) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
             ui.painter_at(rect).text(
-                pos2(rect.left() + 34.0, rect.center().y),
+                pos2(rect.left() + 22.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 err.lines().next().unwrap_or_default(),
                 egui::FontId::proportional(11.0),
@@ -858,12 +908,12 @@ impl RepoTab {
             let (rect, r) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
             if r.hovered() {
-                ui.painter().rect_filled(rect, 0.0, t.hover);
+                widgets::row_highlight(ui, rect, t.hover);
             }
             let y = rect.center().y;
             icons::paint(
                 ui,
-                Rect::from_center_size(pos2(rect.left() + 34.0, y), vec2(16.0, 16.0)),
+                Rect::from_center_size(pos2(rect.left() + 22.0, y), vec2(16.0, 16.0)),
                 "git-pull-request",
                 13.0,
                 if pr.draft { t.text_faint } else { t.success },
@@ -876,7 +926,7 @@ impl RepoTab {
             }
             let p = ui.painter_at(text_rect);
             p.text(
-                pos2(rect.left() + 48.0, y - 7.0),
+                pos2(rect.left() + 36.0, y - 7.0),
                 Align2::LEFT_CENTER,
                 format!("#{} {}", pr.number, pr.title),
                 egui::FontId::proportional(12.5),
@@ -889,7 +939,7 @@ impl RepoTab {
             });
             // The review first: the names after it are what a narrow pane cuts.
             let small = egui::FontId::proportional(11.0);
-            let mut left = pos2(rect.left() + 48.0, y + 8.0);
+            let mut left = pos2(rect.left() + 36.0, y + 8.0);
             if let Some((text, color)) = review {
                 let drawn = p.text(left, Align2::LEFT_CENTER, text, small.clone(), color);
                 left.x = drawn.right();
@@ -1026,10 +1076,10 @@ impl RepoTab {
         let (open, add) = widgets::section_with_button(
             ui,
             "worktrees",
-            "folder-tree",
-            "WORKTREES",
+            "Worktrees",
             self.worktrees.len(),
-            true,
+            false,
+            false,
             Some(("plus", "Add a worktree…")),
         );
         if add && idle {
@@ -1048,19 +1098,22 @@ impl RepoTab {
                 ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
             let painter = ui.painter_at(rect);
             if wt.current {
-                painter.rect_filled(rect, 0.0, t.accent.gamma_multiply(0.14));
-            }
-            if r.hovered() {
-                painter.rect_filled(rect, 0.0, t.hover);
+                widgets::row_highlight(ui, rect, t.row_selected);
+            } else if r.hovered() {
+                widgets::row_highlight(ui, rect, t.hover);
             }
             let y = rect.center().y;
             let icon = if wt.current { "check" } else { "folder-git-2" };
             icons::paint(
                 ui,
-                Rect::from_center_size(pos2(rect.left() + 34.0, y), vec2(16.0, 16.0)),
+                Rect::from_center_size(pos2(rect.left() + 22.0, y), vec2(16.0, 16.0)),
                 icon,
                 14.0,
-                if wt.current { t.accent } else { t.text_faint },
+                if wt.current {
+                    t.accent_ink
+                } else {
+                    t.text_faint
+                },
             );
             let font = if wt.current {
                 theme::semibold(12.5)
@@ -1087,11 +1140,11 @@ impl RepoTab {
             let clip =
                 painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.bottom())));
             clip.text(
-                pos2(rect.left() + 48.0, y - 7.0),
+                pos2(rect.left() + 36.0, y - 7.0),
                 Align2::LEFT_CENTER,
                 wt.name(),
                 font,
-                t.text,
+                if wt.current { t.accent_ink } else { t.text },
             );
             let sub = match (&wt.branch, wt.bare) {
                 (_, true) => "bare".to_owned(),
@@ -1099,7 +1152,7 @@ impl RepoTab {
                 (None, _) => format!("detached at {}", wt.head.get(..8).unwrap_or(&wt.head)),
             };
             clip.text(
-                pos2(rect.left() + 48.0, y + 8.0),
+                pos2(rect.left() + 36.0, y + 8.0),
                 Align2::LEFT_CENTER,
                 sub,
                 egui::FontId::proportional(11.0),
@@ -1205,10 +1258,9 @@ fn branch_row(
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let painter = ui.painter_at(rect);
     if is_head {
-        painter.rect_filled(rect, 0.0, t.accent.gamma_multiply(0.14));
-    }
-    if resp.hovered() {
-        painter.rect_filled(rect, 0.0, t.hover);
+        widgets::row_highlight(ui, rect, t.row_selected);
+    } else if resp.hovered() {
+        widgets::row_highlight(ui, rect, t.hover);
     }
     let y = rect.center().y;
     let (mut right, eye_clicked) = match eye {
@@ -1216,9 +1268,9 @@ fn branch_row(
         None => (rect.right() - 8.0, false),
     };
     let shown = eye.unwrap_or(true);
-    let icon_rect = Rect::from_center_size(pos2(rect.left() + 34.0 + indent, y), vec2(16.0, 16.0));
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + 22.0 + indent, y), vec2(16.0, 16.0));
     if is_head {
-        icons::paint(ui, icon_rect, "check", 14.0, t.accent);
+        icons::paint(ui, icon_rect, "check", 14.0, t.accent_ink);
     } else {
         icons::paint(ui, icon_rect, "git-branch", 13.0, t.text_faint);
     }
@@ -1251,10 +1303,10 @@ fn branch_row(
                 Align2::RIGHT_CENTER,
                 n.to_string(),
                 small.clone(),
-                t.text_dim,
+                t.text_faint,
             );
             let ir = Rect::from_center_size(pos2(r.left() - 7.0, y), vec2(12.0, 12.0));
-            icons::paint(ui, ir, icon, 11.0, t.text_dim);
+            icons::paint(ui, ir, icon, 11.0, t.text_faint);
             right = ir.left() - 6.0;
         }
     }
@@ -1269,11 +1321,17 @@ fn branch_row(
             pos2(right, rect.bottom()),
         ))
         .text(
-            pos2(rect.left() + 48.0 + indent, y),
+            pos2(rect.left() + 36.0 + indent, y),
             Align2::LEFT_CENTER,
             name,
             font,
-            if shown { t.text } else { t.text_faint },
+            if is_head {
+                t.accent_ink
+            } else if shown {
+                t.text
+            } else {
+                t.text_faint
+            },
         );
     (resp, eye_clicked)
 }
@@ -1311,13 +1369,13 @@ fn branch_row_indented(
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, t.hover);
+        widgets::row_highlight(ui, rect, t.hover);
     }
     let y = rect.center().y;
     let (mut right, eye_clicked) = eye_button(ui, &resp, rect, shown);
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.left() + 52.0 + indent, y), vec2(16.0, 16.0)),
+        Rect::from_center_size(pos2(rect.left() + 40.0 + indent, y), vec2(16.0, 16.0)),
         "git-branch",
         13.0,
         t.text_faint,
@@ -1328,7 +1386,7 @@ fn branch_row_indented(
         right = ir.left() - 6.0;
     }
     ui.painter_at(rect.with_max_x(right)).text(
-        pos2(rect.left() + 66.0 + indent, y),
+        pos2(rect.left() + 54.0 + indent, y),
         Align2::LEFT_CENTER,
         name,
         egui::FontId::proportional(12.5),
@@ -1359,7 +1417,7 @@ fn folder_row(
     let mut open = ui.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(here);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, t.hover);
+        widgets::row_highlight(ui, rect, t.hover);
     }
     if resp.clicked() && !filtering {
         open = !open;
@@ -1409,19 +1467,19 @@ fn plain_row(ui: &mut Ui, icon: &str, name: &str, sub: &str) -> Response {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, t.hover);
+        widgets::row_highlight(ui, rect, t.hover);
     }
     let y = rect.center().y;
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.left() + 34.0, y), vec2(16.0, 16.0)),
+        Rect::from_center_size(pos2(rect.left() + 22.0, y), vec2(16.0, 16.0)),
         icon,
         13.0,
         t.text_faint,
     );
     let p = ui.painter_at(rect);
     let r = p.text(
-        pos2(rect.left() + 48.0, y),
+        pos2(rect.left() + 36.0, y),
         Align2::LEFT_CENTER,
         name,
         egui::FontId::proportional(12.5),

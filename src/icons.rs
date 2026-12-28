@@ -435,8 +435,8 @@ pub fn ghost_icon(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, enabled:
 /// pale for a small border in the light theme), so the frame is rebuilt each frame
 /// from whether the field had focus last frame. `frame` overrides the box — the
 /// palette's input sits on its surface with no box of its own. `hint` is shown in
-/// `text_faint` until there is text. Phase 4's sidebar filter is its first
-/// caller; until then only the tests exercise it.
+/// `text_faint` until there is text. Phase 8's palette is its first caller; until then
+/// only the tests exercise it.
 #[cfg(test)]
 pub fn input(
     ui: &mut Ui,
