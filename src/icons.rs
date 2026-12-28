@@ -119,31 +119,6 @@ pub fn paint(ui: &Ui, rect: Rect, name: &str, size: f32, tint: Color32) {
     image(name, size, tint).paint_at(ui, r);
 }
 
-/// A flat toolbar button: icon plus optional label. A [`button`] of kind
-/// [`ButtonKind::Neutral`], kept for the toolbar callers still painting around it.
-pub fn tool_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Response {
-    tool_button_count(ui, icon, label, 0, enabled)
-}
-
-/// A toolbar button with `count` in a badge after its label (none when 0), or icon-only
-/// when the label is empty. Delegates to [`button`] of kind [`ButtonKind::Neutral`].
-pub fn tool_button_count(
-    ui: &mut Ui,
-    icon: &str,
-    label: &str,
-    count: u32,
-    enabled: bool,
-) -> Response {
-    button(
-        ui,
-        ButtonKind::Neutral,
-        ButtonSpec::new(label)
-            .icon(icon)
-            .badge(count)
-            .enabled(enabled),
-    )
-}
-
 /// A small square icon-only button (rows, panel headers).
 pub fn small_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
@@ -183,8 +158,7 @@ pub enum ButtonKind {
 }
 
 impl ButtonKind {
-    /// Every kind in the design language's control table, in table order. Until
-    /// later phases call `button` directly, only the tests exercise this.
+    /// Every kind in the design language's control table, in table order.
     #[cfg(test)]
     pub const ALL: [ButtonKind; 4] = [
         ButtonKind::Neutral,
@@ -236,9 +210,7 @@ impl<'a> ButtonSpec<'a> {
         self
     }
 
-    /// A chevron after the label. The branch switcher (phase 3) is its first caller;
-    /// until then only the tests exercise it.
-    #[cfg(test)]
+    /// A chevron after the label, as the branch switcher shows.
     pub fn chevron(mut self) -> Self {
         self.chevron = true;
         self
@@ -463,7 +435,8 @@ pub fn ghost_icon(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, enabled:
 /// pale for a small border in the light theme), so the frame is rebuilt each frame
 /// from whether the field had focus last frame. `frame` overrides the box — the
 /// palette's input sits on its surface with no box of its own. `hint` is shown in
-/// `text_faint` until there is text.
+/// `text_faint` until there is text. Phase 4's sidebar filter is its first
+/// caller; until then only the tests exercise it.
 #[cfg(test)]
 pub fn input(
     ui: &mut Ui,
@@ -501,8 +474,7 @@ pub fn input(
 }
 
 /// A 32×16 pill switch: `text_faint` at 30 % with a 12 px knob, `accent` when on.
-/// The settings rows (phase 9) are its callers; until then it is only exercised by the
-/// tests below, so it compiles out of the shipped binary.
+/// Phase 9's settings rows are its callers; until then only the tests exercise it.
 #[cfg(test)]
 pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
     let t = Tokens::get(ui.ctx());
@@ -536,9 +508,9 @@ pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
 
 /// A two-way choice in a track: the selected segment gets the accent 10 % fill and
 /// `accent_ink` text. Returns the selected index, unchanged when a disabled segment is
-/// clicked. The diff and file-view headers (phase 7) are its callers; until then it is
-/// only exercised by the tests below. `id` salts the segments' ids, so two choices can
-/// share one `Ui`.
+/// clicked. `id` salts the segments' ids, so two choices can share one `Ui`.
+/// Phase 7's diff headers are its first callers; until then only the tests
+/// exercise it.
 #[cfg(test)]
 pub fn segmented(
     ui: &mut Ui,

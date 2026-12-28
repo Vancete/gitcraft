@@ -7,14 +7,6 @@ use crate::theme::{self, Tokens};
 
 pub const ROW_H: f32 = 28.0;
 
-pub fn toolbar_separator(ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    ui.add_space(4.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, t.separator);
-    ui.add_space(4.0);
-}
-
 /// A rounded label with a tinted background. [`icons::tag`] is the new form of this;
 /// kept for the callers still painting around it.
 pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {

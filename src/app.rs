@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
-use egui::{Align2, Key, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Key, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::askpass;
@@ -476,8 +476,9 @@ impl App {
         }
     }
 
-    /// PhotoCraft-style document tabs on a dark strip, `+` after them, the theme menu at the end.
-    /// A tab can be dragged along the strip, the others sliding out of its way.
+    /// Document tabs on the app surface, `+` after them, the search and settings controls
+    /// at the end. A tab can be dragged along the strip, the others sliding out of its way.
+    /// The active tab is a page-coloured shape (radius 8 on the top corners) over the strip.
     fn tab_strip(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
         let mut select = None;
@@ -610,15 +611,17 @@ impl App {
                 if dragging == Some(i) && !active {
                     // Opaque, so the tabs it passes over don't show through.
                     p.rect_filled(rect, 0.0, t.hover);
-                }
-                if active {
-                    p.rect_filled(rect, 0.0, t.chrome);
-                    p.line_segment(
-                        [
-                            rect.left_top() + vec2(0.0, 1.0),
-                            rect.right_top() + vec2(0.0, 1.0),
-                        ],
-                        Stroke::new(2.0, accent),
+                } else if active {
+                    // Page-coloured, with radius 8 on the top corners only.
+                    p.rect_filled(
+                        rect,
+                        CornerRadius {
+                            nw: t.radius as u8,
+                            ne: t.radius as u8,
+                            sw: 0,
+                            se: 0,
+                        },
+                        t.chrome,
                     );
                 } else if hovered {
                     p.rect_filled(rect, 0.0, t.hover.gamma_multiply(0.6));
@@ -731,20 +734,60 @@ impl App {
                     _ => None,
                 };
                 login = self.gh_account.ui(ui, repo);
-                if icons::bar_button(ui, "settings", "Settings").clicked() {
-                    self.open_settings();
+                // "Search or run…": an input-shaped button, 220 wide, that opens the palette.
+                let (search_rect, search_resp) =
+                    ui.allocate_exact_size(vec2(220.0, 28.0), Sense::click());
+                let search_radius = CornerRadius::same(t.radius as u8);
+                if search_resp.hovered() {
+                    ui.painter()
+                        .rect_filled(search_rect, search_radius, t.hover);
                 }
-                if icons::bar_button(ui, "command", "Command palette (Ctrl+P)").clicked() {
-                    self.open_palette();
+                ui.painter().rect_stroke(
+                    search_rect,
+                    search_radius,
+                    Stroke::new(1.0, t.field_border),
+                    egui::StrokeKind::Inside,
+                );
+                icons::paint(
+                    ui,
+                    Rect::from_center_size(
+                        pos2(search_rect.left() + 14.0, search_rect.center().y),
+                        vec2(14.0, 14.0),
+                    ),
+                    "search",
+                    14.0,
+                    t.text_faint,
+                );
+                ui.painter().text(
+                    pos2(search_rect.left() + 30.0, search_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    "Search or run…",
+                    theme::medium(13.0),
+                    t.text_faint,
+                );
+                ui.painter().text(
+                    pos2(search_rect.right() - 12.0, search_rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    "Ctrl+P",
+                    theme::medium(11.0),
+                    t.text_faint,
+                );
+                if search_resp.clicked() {
+                    self.open_palette(String::new());
                 }
-                let resp = icons::bar_button(ui, "palette", "Theme");
-                egui::Popup::menu(&resp)
+                // Settings: one menu with Settings, Appearance and the manual (F1).
+                let settings_resp = icons::bar_button(ui, "settings", "Settings");
+                egui::Popup::menu(&settings_resp)
                     .style(crate::theme::menu_style)
                     .show(|ui| {
+                        if ui.button("Settings").clicked() {
+                            self.open_settings();
+                        }
+                        ui.separator();
                         ui.label(
-                            RichText::new("THEME")
-                                .font(theme::semibold(10.5))
-                                .color(t.text_faint),
+                            RichText::new("Appearance")
+                                .font(theme::medium(12.0))
+                                .color(t.text_dim),
                         );
                         let following = self.settings.vscode_theme().map(|vs| vs.name.clone());
                         ui.add_enabled_ui(following.is_none(), |ui| {
@@ -755,7 +798,6 @@ impl App {
                             }
                         });
                         if let Some(name) = following {
-                            ui.separator();
                             egui::Frame::new()
                                 .inner_margin(egui::Margin::symmetric(16, 2))
                                 .show(ui, |ui| {
@@ -771,12 +813,15 @@ impl App {
                                 self.apply_theme(ui.ctx());
                             }
                         }
+                        ui.separator();
+                        if ui
+                            .button("Manual and shortcuts")
+                            .on_hover_text("F1")
+                            .clicked()
+                        {
+                            self.manual_open = true;
+                        }
                     });
-                if icons::bar_button(ui, "book-open", "Manual and keyboard shortcuts (F1)")
-                    .clicked()
-                {
-                    self.manual_open = true;
-                }
                 // A newer release: first in the row, before the icons.
                 if let Some(release) = self.update.clone() {
                     ui.add_space(4.0);
@@ -1271,7 +1316,7 @@ impl eframe::App for App {
             if self.palette.is_some() {
                 self.palette = None;
             } else {
-                self.open_palette();
+                self.open_palette(String::new());
             }
         }
         if new_tab && !modal_open {
@@ -1318,6 +1363,9 @@ impl eframe::App for App {
             .show(ui, |ui| self.tab_strip(ui));
 
         let active = self.active;
+        // What the tab asked for while painting, taken out before acting on it.
+        let mut palette_request = None;
+        let mut open_request = None;
         match self.tabs.get_mut(active) {
             Some(Tab::Repo(repo)) => {
                 repo.keys_blocked = self.palette.is_some()
@@ -1325,20 +1373,10 @@ impl eframe::App for App {
                     || self.clone_form.is_some()
                     || self.askpass.is_some();
                 repo.ui(ui);
+                // The toolbar's branch button asked for the palette, prefilled.
+                palette_request = repo.palette_request.take();
                 // A worktree asked to be opened in its own tab.
-                if let Some(path) = repo.open_request.take() {
-                    let login = repo.login.clone();
-                    let open = self.tabs.len();
-                    self.open_repo(&path, &ctx);
-                    // A worktree goes with its repository's account unless it has another.
-                    if let Some(Tab::Repo(opened)) = self.tabs.get(self.active)
-                        && self.tabs.len() > open
-                        && login.is_some()
-                        && !self.gh_logins.contains_key(&opened.path)
-                    {
-                        self.set_login(login, &ctx);
-                    }
-                }
+                open_request = repo.open_request.take();
             }
             Some(Tab::Settings) => {
                 egui::CentralPanel::default()
@@ -1349,6 +1387,25 @@ impl eframe::App for App {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(t.dock))
                     .show(ui, |ui| self.home(ui));
+            }
+        }
+        if let Some(query) = palette_request {
+            self.open_palette(query);
+        }
+        if let Some(path) = open_request {
+            let login = match self.tabs.get(self.active) {
+                Some(Tab::Repo(repo)) => repo.login.clone(),
+                _ => None,
+            };
+            let open = self.tabs.len();
+            self.open_repo(&path, &ctx);
+            // A worktree goes with its repository's account unless it has another.
+            if let Some(Tab::Repo(opened)) = self.tabs.get(self.active)
+                && self.tabs.len() > open
+                && login.is_some()
+                && !self.gh_logins.contains_key(&opened.path)
+            {
+                self.set_login(login, &ctx);
             }
         }
         self.clone_dialog(&ctx);
@@ -1558,9 +1615,9 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 }
 
 impl App {
-    fn open_palette(&mut self) {
+    fn open_palette(&mut self, query: String) {
         self.palette = Some(Palette {
-            query: String::new(),
+            query,
             selected: 0,
             focus: true,
         });
