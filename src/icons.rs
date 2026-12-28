@@ -430,6 +430,49 @@ pub fn ghost_icon(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, enabled:
     resp.on_hover_text(tooltip)
 }
 
+/// A tab strip: each label in `text_dim`, the selected one in `text` with an
+/// `accent` underline. 32 high, for settings and the like; the underline
+/// replaces an accent-filled segment so the strip stays quiet. Returns the
+/// selected index. `dialog` picks the 32-high settings height.
+pub fn tab_bar(ui: &mut Ui, labels: &[&str], selected: usize, dialog: bool) -> usize {
+    let t = Tokens::get(ui.ctx());
+    let height = button_height(dialog);
+    let mut out = selected;
+    ui.horizontal(|ui| {
+        for (i, label) in labels.iter().enumerate() {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap((*label).to_owned(), theme::medium(13.0), t.text);
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(galley.size().x + 16.0, height), Sense::click());
+            if resp.clicked() {
+                out = i;
+            }
+            let color = if i == selected || resp.hovered() {
+                t.text
+            } else {
+                t.text_dim
+            };
+            ui.painter().galley(
+                pos2(
+                    rect.center().x - galley.size().x / 2.0,
+                    rect.center().y - galley.size().y / 2.0,
+                ),
+                galley,
+                color,
+            );
+            if i == selected {
+                ui.painter().hline(
+                    rect.x_range().shrink(2.0),
+                    rect.bottom(),
+                    egui::Stroke::new(2.0, t.accent),
+                );
+            }
+        }
+    });
+    out
+}
+
 /// A single-line input: `field` fill, 1 px `field_border`, radius 8. On focus the
 /// border becomes `accent_ink` (egui's own active stroke is `accent`, which is too
 /// pale for a small border in the light theme), so the frame is rebuilt each frame
@@ -474,8 +517,6 @@ pub fn input(
 }
 
 /// A 32×16 pill switch: `text_faint` at 30 % with a 12 px knob, `accent` when on.
-/// Phase 9's settings rows are its callers; until then only the tests exercise it.
-#[cfg(test)]
 pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
     let t = Tokens::get(ui.ctx());
     let (rect, mut resp) = ui.allocate_exact_size(vec2(32.0, 28.0), Sense::click());

@@ -1,6 +1,6 @@
 //! User settings: stored with the app state, readable from anywhere through the egui context.
 
-use egui::{RichText, Ui};
+use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::code_theme::SyntaxStyle;
@@ -158,129 +158,292 @@ impl Settings {
         }
     }
 
-    /// The settings form. Returns true when something changed.
+    /// The settings form, in six tabs: General, Graph, Themes, Git, Terminal, Identities.
+    /// The open tab is kept for the session only, so the tab bar never moves a saved field.
+    /// Returns true when something changed.
     pub fn ui(&mut self, ui: &mut Ui) -> bool {
-        let t = Tokens::get(ui.ctx());
         let before = self.clone();
-        let section = |ui: &mut Ui, title: &str| {
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new(title)
-                    .font(theme::semibold(10.5))
-                    .color(t.text_faint),
+        let tab_id = ui.id().with("settings-tab");
+        let tab = crate::icons::tab_bar(
+            ui,
+            &[
+                "General",
+                "Graph",
+                "Themes",
+                "Git",
+                "Terminal",
+                "Identities",
+            ],
+            ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0),
+            true,
+        );
+        ui.data_mut(|d| d.insert_temp(tab_id, tab));
+        ui.add_space(16.0);
+        match tab {
+            0 => self.general(ui),
+            1 => self.graph(ui),
+            2 => self.themes(ui),
+            3 => self.git(ui),
+            4 => self.terminal(ui),
+            _ => self.identities(ui),
+        }
+        *self != before
+    }
+
+    /// A `card` fill with a 1 px border, for a group of [`setting_row`]s. The
+    /// separators between rows are painted by `setting_row`, not by the frame.
+    fn card(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+        let t = Tokens::get(ui.ctx());
+        egui::Frame::new()
+            .fill(t.card)
+            .stroke(Stroke::new(1.0, t.field_border))
+            .corner_radius(t.radius)
+            .inner_margin(egui::Margin::symmetric(0, 0))
+            .show(ui, rows);
+    }
+
+    /// One setting in a card: name with a one-line description under it on the left,
+    /// the control on the right, and a separator under it unless it is the card's
+    /// last row. The control is built in a right-to-left child, so it hugs the
+    /// right edge at any width.
+    fn setting_row(
+        ui: &mut Ui,
+        name: &str,
+        description: &str,
+        last: bool,
+        control: impl FnOnce(&mut Ui),
+    ) {
+        let t = Tokens::get(ui.ctx());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+        ui.painter().text(
+            pos2(rect.left() + 12.0, rect.top() + 13.0),
+            Align2::LEFT_TOP,
+            name,
+            theme::medium(13.0),
+            t.text,
+        );
+        if !description.is_empty() {
+            ui.painter().text(
+                pos2(rect.left() + 12.0, rect.top() + 27.0),
+                Align2::LEFT_TOP,
+                description,
+                egui::FontId::proportional(12.0),
+                t.text_dim,
             );
-            ui.add_space(2.0);
-        };
+        }
+        if !last {
+            ui.painter().hline(
+                rect.x_range().shrink(12.0),
+                rect.bottom(),
+                Stroke::new(1.0, t.separator),
+            );
+        }
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(
+                    pos2(rect.left() + 12.0, rect.top()),
+                    rect.max - vec2(12.0, 0.0),
+                ))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        control(&mut child);
+    }
 
-        section(ui, "INTERFACE");
-        egui::Grid::new("settings-ui").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-            ui.label("Zoom");
-            self.zoom(ui);
-            ui.end_row();
-            ui.label("Branch column width");
-            slider(ui, &mut self.refs_width, 150.0..=2000.0, 10.0, SliderUnit::Suffix(" px"));
-            ui.end_row();
-            ui.label("Graph columns");
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.show_author, "Author");
-                ui.checkbox(&mut self.show_when, "When");
-                ui.checkbox(&mut self.show_date, "Date");
-                ui.checkbox(&mut self.show_hash, "Hash");
+    fn general(&mut self, ui: &mut Ui) {
+        Self::card(ui, |ui| {
+            Self::setting_row(ui, "Zoom", "Interface zoom (1.0 = 100 %)", false, |ui| {
+                self.zoom(ui);
             });
-            ui.end_row();
-            ui.label("Graph");
-            ui.vertical(|ui| {
-                ui.checkbox(&mut self.pin_changes, "Keep Uncommitted changes on top while scrolling");
-                ui.checkbox(&mut self.zebra_rows, "Shade every other row");
-            });
-            ui.end_row();
-            ui.label("Branches");
-            ui.checkbox(&mut self.branch_folders, "Group them into folders by the / in their names");
-            ui.end_row();
-            ui.label("Avatars");
-            ui.checkbox(&mut self.avatars, "Load from GitHub, GitLab or Gravatar")
-                .on_hover_text("On a GitHub repository, its commit list says which account each author is; on GitLab, the host is asked by email. Other authors: an MD5 hash of the email goes to gravatar.com. Cached on disk.");
-            ui.end_row();
-            ui.label("Notifications");
-            ui.checkbox(&mut self.notifications, "When a long operation ends in the background");
-            ui.end_row();
+            Self::setting_row(
+                ui,
+                "Avatars",
+                "Load from GitHub, GitLab or Gravatar",
+                false,
+                |ui| {
+                    let resp = crate::icons::switch(ui, &mut self.avatars, true);
+                    let _ = resp.on_hover_text(
+                        "On a GitHub repository, its commit list says which account each author \
+                         is; on GitLab, the host is asked by email. Other authors: an MD5 hash of \
+                         the email goes to gravatar.com. Cached on disk.",
+                    );
+                },
+            );
+            Self::setting_row(
+                ui,
+                "Notifications",
+                "When a long operation ends in the background",
+                false,
+                |ui| {
+                    let _ = crate::icons::switch(ui, &mut self.notifications, true);
+                },
+            );
             if let Some(appimage) = crate::desktop_entry::appimage() {
-                ui.label("Applications menu");
-                ui.horizontal(|ui| {
-                    if crate::desktop_entry::installed() {
-                        if ui.button("Remove gitcraft").clicked() {
-                            let _ = crate::desktop_entry::uninstall();
+                Self::setting_row(
+                    ui,
+                    "Applications menu",
+                    "Starts this AppImage; follows it when you replace it",
+                    false,
+                    |ui| {
+                        if crate::desktop_entry::installed() {
+                            if crate::icons::button(
+                                ui,
+                                crate::icons::ButtonKind::Neutral,
+                                crate::icons::ButtonSpec::new("Remove gitcraft").dialog(true),
+                            )
+                            .clicked()
+                            {
+                                let _ = crate::desktop_entry::uninstall();
+                            }
+                        } else if crate::icons::button(
+                            ui,
+                            crate::icons::ButtonKind::Neutral,
+                            crate::icons::ButtonSpec::new("Add gitcraft").dialog(true),
+                        )
+                        .clicked()
+                        {
+                            let _ = crate::desktop_entry::install(&appimage);
                         }
-                    } else if ui.button("Add gitcraft").clicked() {
-                        let _ = crate::desktop_entry::install(&appimage);
-                    }
-                    ui.label(
-                        RichText::new("Starts this AppImage; follows it when you replace it")
-                            .color(t.text_faint)
-                            .small(),
-                    );
-                });
-                ui.end_row();
+                    },
+                );
             }
-            ui.label("Updates");
-            ui.checkbox(&mut self.check_updates, "Check GitHub for a new version every 12 hours");
-            ui.end_row();
+            Self::setting_row(
+                ui,
+                "Updates",
+                "Check GitHub for a new version every 12 hours",
+                true,
+                |ui| {
+                    let _ = crate::icons::switch(ui, &mut self.check_updates, true);
+                },
+            );
         });
+    }
 
-        section(ui, "THEMES");
-        self.themes(ui);
-
-        section(ui, "GIT");
-        egui::Grid::new("settings-git")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Fetch in the background");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut self.auto_fetch_minutes)
-                            .range(0..=240)
-                            .suffix(" min"),
+    fn graph(&mut self, ui: &mut Ui) {
+        Self::card(ui, |ui| {
+            Self::setting_row(
+                ui,
+                "Branch column width",
+                "Width of the branch/tag column of the graph",
+                false,
+                |ui| {
+                    slider(
+                        ui,
+                        &mut self.refs_width,
+                        150.0..=2000.0,
+                        10.0,
+                        SliderUnit::Suffix(" px"),
                     );
-                    ui.label(RichText::new("0 = off").color(t.text_faint).small());
-                });
-                ui.end_row();
-                ui.label("GitHub");
-                ui.checkbox(&mut self.gh_sign_in, "Push, pull and clone as the account of gh")
-                    .on_hover_text("The one at the top right, over HTTPS. Turned off, git signs in on its own (Git Credential Manager…). A user in a remote's URL goes first; ssh is as ever.");
-                ui.end_row();
-                ui.label("Editor command");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.editor)
-                        .hint_text("code")
-                        .desired_width(200.0),
-                )
-                .on_hover_text("Run with a folder or file path, e.g. code, subl, idea");
-                ui.end_row();
-            });
-
-        section(ui, "TERMINAL");
-        egui::Grid::new("settings-term")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Default shell");
-                let shells = crate::terminal::available_shells();
-                let current = shells
-                    .iter()
-                    .find(|s| s.program == self.shell)
-                    .map(|s| s.label.clone())
-                    .unwrap_or_else(|| "System default".to_owned());
-                egui::ComboBox::from_id_salt("settings-shell")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.shell, String::new(), "System default");
-                        for s in &shells {
-                            ui.selectable_value(&mut self.shell, s.program.clone(), &s.label);
-                        }
+                },
+            );
+            Self::setting_row(
+                ui,
+                "Graph columns",
+                "Which columns the history shows",
+                false,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.show_author, "Author");
+                        ui.checkbox(&mut self.show_when, "When");
+                        ui.checkbox(&mut self.show_date, "Date");
+                        ui.checkbox(&mut self.show_hash, "Hash");
                     });
-                ui.end_row();
-                ui.label("Font size");
+                },
+            );
+            Self::setting_row(
+                ui,
+                "Pin uncommitted changes",
+                "Keep the Uncommitted changes row on top while scrolling",
+                false,
+                |ui| {
+                    let _ = crate::icons::switch(ui, &mut self.pin_changes, true);
+                },
+            );
+            Self::setting_row(
+                ui,
+                "Shade alternate rows",
+                "Every other row of the graph a shade darker",
+                false,
+                |ui| {
+                    let _ = crate::icons::switch(ui, &mut self.zebra_rows, true);
+                },
+            );
+            Self::setting_row(
+                ui,
+                "Branch folders",
+                "Group branches into folders by the / in their names",
+                true,
+                |ui| {
+                    let _ = crate::icons::switch(ui, &mut self.branch_folders, true);
+                },
+            );
+        });
+    }
+
+    fn git(&mut self, ui: &mut Ui) {
+        Self::card(ui, |ui| {
+            Self::setting_row(ui, "Fetch in the background", "0 = off", false, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.auto_fetch_minutes)
+                        .range(0..=240)
+                        .suffix(" min"),
+                );
+            });
+            Self::setting_row(
+                ui,
+                "GitHub",
+                "Push, pull and clone as the account of gh",
+                false,
+                |ui| {
+                    let resp = crate::icons::switch(ui, &mut self.gh_sign_in, true);
+                    let _ = resp.on_hover_text(
+                        "The one at the top right, over HTTPS. Turned off, git signs in on its \
+                         own (Git Credential Manager…). A user in a remote's URL goes first; \
+                         ssh is as ever.",
+                    );
+                },
+            );
+            Self::setting_row(
+                ui,
+                "Editor command",
+                "Run with a folder or file path, e.g. code, subl, idea",
+                true,
+                |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.editor)
+                            .hint_text("code")
+                            .desired_width(200.0),
+                    )
+                    .on_hover_text("Run with a folder or file path, e.g. code, subl, idea");
+                },
+            );
+        });
+    }
+
+    fn terminal(&mut self, ui: &mut Ui) {
+        let shells = crate::terminal::available_shells();
+        Self::card(ui, |ui| {
+            Self::setting_row(
+                ui,
+                "Default shell",
+                "Program of the default shell; empty = the platform default",
+                false,
+                |ui| {
+                    let current = shells
+                        .iter()
+                        .find(|s| s.program == self.shell)
+                        .map(|s| s.label.clone())
+                        .unwrap_or_else(|| "System default".to_owned());
+                    egui::ComboBox::from_id_salt("settings-shell")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.shell, String::new(), "System default");
+                            for s in &shells {
+                                ui.selectable_value(&mut self.shell, s.program.clone(), &s.label);
+                            }
+                        });
+                },
+            );
+            Self::setting_row(ui, "Font size", "Terminal text size", true, |ui| {
                 slider(
                     ui,
                     &mut self.terminal_font,
@@ -288,47 +451,61 @@ impl Settings {
                     0.5,
                     SliderUnit::Suffix(" pt"),
                 );
-                ui.end_row();
             });
+        });
+    }
 
-        section(ui, "IDENTITIES");
+    fn identities(&mut self, ui: &mut Ui) {
+        let t = Tokens::get(ui.ctx());
         ui.label(
             RichText::new(
                 "Name and email pairs you can apply to a repository from its commit box.",
             )
             .color(t.text_dim)
-            .small(),
+            .font(egui::FontId::proportional(12.0)),
         );
-        let mut remove = None;
-        for (i, p) in self.profiles.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut p.label)
-                        .hint_text("Work")
-                        .desired_width(80.0),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut p.name)
-                        .hint_text("Name")
-                        .desired_width(140.0),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut p.email)
-                        .hint_text("email@example.com")
-                        .desired_width(190.0),
-                );
-                if crate::icons::small_button(ui, "x", "Remove").clicked() {
-                    remove = Some(i);
-                }
-            });
-        }
-        if let Some(i) = remove {
-            self.profiles.remove(i);
-        }
-        if ui.button("Add identity").clicked() {
+        ui.add_space(12.0);
+        Self::card(ui, |ui| {
+            let mut remove = None;
+            for (i, p) in self.profiles.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut p.label)
+                            .hint_text("Work")
+                            .desired_width(80.0),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut p.name)
+                            .hint_text("Name")
+                            .desired_width(140.0),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut p.email)
+                            .hint_text("email@example.com")
+                            .desired_width(190.0),
+                    );
+                    if crate::icons::ghost_icon(ui, "x", "Remove", false, true).clicked() {
+                        remove = Some(i);
+                    }
+                });
+                ui.add_space(8.0);
+            }
+            if let Some(i) = remove {
+                self.profiles.remove(i);
+            }
+        });
+        ui.add_space(12.0);
+        if crate::icons::button(
+            ui,
+            crate::icons::ButtonKind::Neutral,
+            crate::icons::ButtonSpec::new("Add identity")
+                .dialog(true)
+                .min_width(120.0),
+        )
+        .clicked()
+        {
             self.profiles.push(Profile::default());
         }
-        *self != before
     }
 }
 
@@ -341,13 +518,25 @@ impl Settings {
         ui.horizontal(|ui| {
             slider(ui, &mut draft, 0.7..=2.0, 0.05, SliderUnit::Percent);
             let pending = (draft - self.ui_scale).abs() > 0.001;
-            if ui
-                .add_enabled(pending, egui::Button::new("Apply"))
-                .clicked()
+            if crate::icons::button(
+                ui,
+                crate::icons::ButtonKind::Neutral,
+                crate::icons::ButtonSpec::new("Apply")
+                    .dialog(true)
+                    .enabled(pending),
+            )
+            .clicked()
             {
                 self.ui_scale = draft;
             }
-            if pending && ui.add(egui::Button::new("Cancel").frame(false)).clicked() {
+            if pending
+                && crate::icons::button(
+                    ui,
+                    crate::icons::ButtonKind::Ghost,
+                    crate::icons::ButtonSpec::new("Cancel").dialog(true),
+                )
+                .clicked()
+            {
                 draft = self.ui_scale;
             }
         });
@@ -385,9 +574,9 @@ impl Settings {
         }
         ui.add_space(14.0);
         ui.label(
-            RichText::new("VS CODE THEMES")
-                .font(theme::semibold(10.5))
-                .color(t.text_faint),
+            RichText::new("VS Code themes")
+                .font(theme::medium(12.0))
+                .color(t.text_dim),
         );
         ui.label(
             RichText::new("A VS Code theme colours the whole window, not just the code.")

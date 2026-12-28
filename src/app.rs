@@ -965,9 +965,9 @@ impl App {
                         ui.add_space(30.0);
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.label(
-                                RichText::new("RECENT")
-                                    .font(theme::semibold(10.5))
-                                    .color(t.text_faint),
+                                RichText::new("Recent")
+                                    .font(theme::medium(12.0))
+                                    .color(t.text_dim),
                             );
                             ui.add_space(4.0);
                             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1496,42 +1496,44 @@ pub fn window_icon() -> egui::IconData {
 }
 
 /// A large clickable card on the start page.
+/// A neutral start-page card: a `card` fill, an `accent` 10 % icon tile, the
+/// title and a one-line description. The fill stays `card` on hover; the tile
+/// is the only orange, so all three cards read as equals.
 fn action_card(ui: &mut Ui, width: f32, icon: &str, title: &str, subtitle: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 116.0), Sense::click());
-    let fill = if resp.hovered() { t.hover } else { t.card };
-    let stroke = if resp.hovered() {
-        t.accent
-    } else {
-        t.field_border
-    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 120.0), Sense::click());
     let p = ui.painter();
     p.rect(
         rect,
         t.radius_lg,
-        fill,
-        Stroke::new(1.0, stroke),
+        t.card,
+        Stroke::new(1.0, t.field_border),
         egui::StrokeKind::Inside,
     );
+    let tile = Rect::from_center_size(
+        pos2(rect.left() + 24.0, rect.top() + 30.0),
+        vec2(40.0, 40.0),
+    );
+    p.rect_filled(tile, t.radius, icons::faded(t.accent, 0.10));
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.center().x, rect.top() + 34.0), vec2(28.0, 28.0)),
+        Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
         icon,
-        26.0,
-        t.accent,
+        20.0,
+        t.accent_ink,
     );
     p.text(
-        pos2(rect.center().x, rect.top() + 68.0),
-        Align2::CENTER_CENTER,
+        pos2(rect.left() + 78.0, rect.top() + 27.0),
+        Align2::LEFT_CENTER,
         title,
-        theme::semibold(14.0),
+        theme::medium(13.0),
         t.text,
     );
     p.text(
-        pos2(rect.center().x, rect.top() + 90.0),
-        Align2::CENTER_CENTER,
+        pos2(rect.left() + 78.0, rect.top() + 48.0),
+        Align2::LEFT_CENTER,
         subtitle,
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(12.0),
         t.text_dim,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1544,10 +1546,12 @@ enum RecentClick {
 
 fn recent_row(ui: &mut Ui, path: &Path) -> Option<RecentClick> {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
-        ui.painter().rect_filled(rect, t.radius, t.hover);
+        // The hover is inset 6 px from the row's edges, matching the other lists.
+        ui.painter()
+            .rect_filled(rect.shrink2(vec2(6.0, 0.0)), t.radius, t.hover);
     }
     let y = rect.center().y;
     icons::paint(
