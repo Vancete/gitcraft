@@ -846,26 +846,16 @@ impl RepoTab {
                             .margin(egui::Margin::symmetric(8, 4)),
                     );
                     // Where to look: commit messages or the code they changed.
-                    for (label, on, tip) in [
-                        (
-                            "Messages",
-                            false,
-                            "Search commit messages, authors and hashes",
-                        ),
-                        (
-                            "Code",
-                            true,
-                            "Search the commits that added or removed this text in a file \
-                             (git log -S)",
-                        ),
-                    ] {
-                        if ui
-                            .selectable_label(code == on, label)
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
-                            acts.push(Action::SearchCode(on));
-                        }
+                    let next = icons::segmented(
+                        ui,
+                        "search-scope",
+                        &["Messages", "Code"],
+                        if code { 1 } else { 0 },
+                        false,
+                        &[true, true],
+                    );
+                    if next != (if code { 1 } else { 0 }) {
+                        acts.push(Action::SearchCode(next == 1));
                     }
                     if std::mem::take(&mut self.search.focus) {
                         edit.request_focus();

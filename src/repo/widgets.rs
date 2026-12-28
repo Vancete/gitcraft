@@ -7,12 +7,6 @@ use crate::theme::{self, Tokens};
 
 pub const ROW_H: f32 = 28.0;
 
-/// A rounded label with a tinted background. [`icons::tag`] is the new form of this;
-/// kept for the callers still painting around it.
-pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    icons::tag(ui, text, None, color, false, false)
-}
-
 /// The header of a page panel: 40 high on the page surface, title at 13 semibold on
 /// the left, buttons on the right. No tab shape, no band — the panel's own separator
 /// line is enough.
@@ -35,6 +29,70 @@ pub fn panel_header(ui: &mut Ui, title: &str, add_buttons: impl FnOnce(&mut Ui))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     add_buttons(&mut child);
+}
+
+/// The header of a centre view: 40 high on the page surface, a file name in medium
+/// weight with its folder in `text_faint` on the left, controls in the middle, and the
+/// close at the far right. The closure gets the painted name's click response — for
+/// the file's right-click menu — and a right-to-left child for the controls, so
+/// everything packs in from the right edge and nothing can run under the name. The
+/// close is painted here, first in the row, so it stays at the far right. Returns
+/// whether close was clicked, for the caller to push its close `Action`. The caller
+/// paints the separator line under the row, so the header itself has no fill or stroke.
+pub fn centre_header(ui: &mut Ui, path: &str, add: impl FnOnce(&mut Ui, &Response)) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let y = rect.center().y;
+    let (folder, name) = match path.rsplit_once('/') {
+        Some((dir, name)) => (dir, name),
+        None => ("", path),
+    };
+    let name_rect = ui.painter().text(
+        pos2(rect.left() + 12.0, y),
+        Align2::LEFT_CENTER,
+        name,
+        theme::medium(13.0),
+        t.text,
+    );
+    let mut end = name_rect.right();
+    if !folder.is_empty() {
+        let folder_rect = ui.painter().text(
+            pos2(end + 8.0, y),
+            Align2::LEFT_CENTER,
+            folder,
+            egui::FontId::proportional(12.0),
+            t.text_faint,
+        );
+        end = folder_rect.right();
+    }
+    let title_rect = Rect::from_min_max(
+        pos2(rect.left() + 12.0, rect.top()),
+        pos2(end, rect.bottom()),
+    );
+    let title = ui.interact(
+        title_rect,
+        ui.id().with(("centre-header-title", path)),
+        Sense::click(),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                pos2(title_rect.right() + 8.0, rect.top()),
+                rect.max - vec2(12.0, 0.0),
+            ))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    // First in a right-to-left row, so the close lands at the far right.
+    let close = icons::ghost_icon(&mut child, "x", "Close (Esc)", false, true).clicked();
+    add(&mut child, &title);
+    close
+}
+
+/// A 1 px `separator` line under a [`centre_header`], drawn over the row's bottom edge.
+pub fn header_separator(ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, t.separator);
 }
 
 /// A collapsible section header: label, chevron right after it, count at the right
@@ -391,17 +449,6 @@ fn name_hash(name: &str) -> usize {
         .fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize))
 }
 
-/// The accent line under an active toolbar toggle.
-pub fn active_underline(ui: &Ui, button: Rect, color: Color32) {
-    ui.painter().line_segment(
-        [
-            button.left_bottom() + vec2(6.0, -1.0),
-            button.right_bottom() + vec2(-6.0, -1.0),
-        ],
-        egui::Stroke::new(2.0, color),
-    );
-}
-
 /// The terminal panel's strip: one tab per shell, `+` with a shell menu, and close.
 pub fn terminal_tabs(
     ui: &mut Ui,
@@ -410,27 +457,39 @@ pub fn terminal_tabs(
     acts: &mut Vec<super::Action>,
 ) {
     let t = Tokens::get(ui.ctx());
-    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    ui.painter().rect_filled(strip, 0.0, t.tab_strip);
+    // A page-surface strip, not the app surface: the terminal is a dock, not chrome.
+    // The panel's own separator line divides it from the shell below.
+    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    ui.painter().rect_filled(strip, 0.0, t.dock);
+    ui.painter().hline(
+        strip.x_range(),
+        strip.bottom(),
+        egui::Stroke::new(1.0, t.separator),
+    );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(strip.shrink2(vec2(4.0, 0.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Max)),
+            .max_rect(strip.shrink2(vec2(6.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let ui = &mut child;
-    ui.spacing_mut().item_spacing.x = 2.0;
+    ui.spacing_mut().item_spacing.x = 4.0;
     for (i, term) in terminals.iter().enumerate() {
         let selected = i == active;
         let label = format!("{} {}", i + 1, term.shell);
-        let galley = ui.painter().layout_no_wrap(
-            label,
-            theme::medium(13.0),
-            if selected { t.text } else { t.text_dim },
-        );
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label, theme::medium(13.0), t.text_dim);
         let (rect, resp) =
-            ui.allocate_exact_size(vec2(galley.size().x + 44.0, 26.0), Sense::click());
-        // Ghost tab: the selected one gets the `hover` fill, no fill at rest.
-        if selected || resp.hovered() {
+            ui.allocate_exact_size(vec2(galley.size().x + 44.0, 28.0), Sense::click());
+        // Ghost tab: the selected one gets the accent 10 % fill and `accent_ink`
+        // text, `hover` on hover, nothing at rest.
+        if selected {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(t.radius as u8),
+                crate::icons::faded(t.accent, 0.10),
+            );
+        } else if resp.hovered() {
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(t.radius as u8), t.hover);
         }
@@ -439,12 +498,24 @@ pub fn terminal_tabs(
             Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), vec2(14.0, 14.0)),
             "square-terminal",
             12.0,
-            if selected { t.text } else { t.text_faint },
+            if selected {
+                t.accent_ink
+            } else if resp.hovered() {
+                t.text
+            } else {
+                t.text_dim
+            },
         );
         ui.painter().galley(
             pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
             galley,
-            if selected { t.text } else { t.text_dim },
+            if selected {
+                t.accent_ink
+            } else if resp.hovered() {
+                t.text
+            } else {
+                t.text_dim
+            },
         );
         let x_rect =
             Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(16.0, 16.0));

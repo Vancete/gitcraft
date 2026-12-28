@@ -371,7 +371,7 @@ impl Terminal {
 
         // Paint.
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, t.field);
+        painter.rect_filled(rect, 0.0, t.dock);
         let parser = lock(&self.parser);
         let screen = parser.screen();
         let (rows, cols) = screen.size();

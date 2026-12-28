@@ -201,27 +201,31 @@ impl RepoTab {
             return;
         };
 
-        egui::Frame::new()
-            .fill(t.chrome)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .stroke(Stroke::new(1.0, t.separator))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    icons::inline(ui, "git-merge", 16.0, t.icon);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Interactive rebase · {branch} onto {}",
-                            editor.onto_label
-                        ))
-                        .font(theme::medium(13.0)),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::small_button(ui, "x", "Cancel (Esc)").clicked() {
-                            acts.push(Action::CloseRebase);
-                        }
-                    });
-                });
-            });
+        // Same 40-high page-surface row as the other centre headers, without a file
+        // name or folder to split; the close stays at the far right.
+        let (header, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
+        ui.painter().text(
+            egui::pos2(header.left() + 12.0, header.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("Interactive rebase · {branch} onto {}", editor.onto_label),
+            theme::medium(13.0),
+            t.text,
+        );
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_max(
+                    egui::pos2(header.right() - 40.0, header.top()),
+                    header.max,
+                ))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        right.add_space(12.0);
+        let close = icons::ghost_icon(&mut right, "x", "Cancel (Esc)", false, true).clicked();
+        widgets::header_separator(ui);
+        if close {
+            acts.push(Action::CloseRebase);
+        }
 
         let problem = editor.problem();
         egui::Panel::bottom("rebase_footer")
@@ -259,7 +263,13 @@ impl RepoTab {
                         {
                             acts.push(Action::RunRebase);
                         }
-                        if ui.button("Cancel").clicked() {
+                        if icons::button(
+                            ui,
+                            icons::ButtonKind::Neutral,
+                            icons::ButtonSpec::new("Cancel"),
+                        )
+                        .clicked()
+                        {
                             acts.push(Action::CloseRebase);
                         }
                     });

@@ -230,66 +230,65 @@ impl RepoTab {
         let total = ed.choices.len();
         let left = ed.unresolved();
 
-        // Header.
-        egui::Frame::new()
-            .fill(t.chrome)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .stroke(Stroke::new(1.0, t.separator))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    icons::inline(ui, "git-merge", 16.0, t.danger);
-                    ui.label(RichText::new(&ed.path).font(theme::medium(13.0)));
-                    super::widgets::chip(
+        // Header: the file, how many conflicts are resolved, then the whole-file
+        // sides and the save. The progress is state, so it keeps its colour.
+        let close = super::widgets::centre_header(ui, &ed.path, |ui, _title| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if super::widgets::primary_button(
+                    ui,
+                    "Save and mark resolved",
+                    idle && left == 0,
+                    0.0,
+                )
+                .on_disabled_hover_text("Resolve every conflict first")
+                .clicked()
+                {
+                    acts.push(Action::SaveConflict);
+                }
+                // Whole file: git's own sides (swapped during a rebase).
+                let (mine, theirs) = if ed.rebase {
+                    ("--theirs", "--ours")
+                } else {
+                    ("--ours", "--theirs")
+                };
+                for (label, side, tip) in [
+                    ("Use theirs", theirs, "Take their version of the whole file"),
+                    ("Use mine", mine, "Keep your version of the whole file"),
+                ] {
+                    if icons::button(
                         ui,
-                        &format!(
-                            "{} of {total} resolved",
-                            total.saturating_sub(left).min(total)
-                        ),
-                        if left == 0 { t.success } else { t.warning },
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::small_button(ui, "x", "Close (Esc)").clicked() {
-                            acts.push(Action::CloseDiff);
-                        }
-                        if super::widgets::primary_button(
-                            ui,
-                            "Save and mark resolved",
-                            idle && left == 0,
-                            0.0,
-                        )
-                        .on_disabled_hover_text("Resolve every conflict first")
-                        .clicked()
-                        {
-                            acts.push(Action::SaveConflict);
-                        }
-                        // Whole file: git's own sides (swapped during a rebase).
-                        let (mine, theirs) = if ed.rebase {
-                            ("--theirs", "--ours")
-                        } else {
-                            ("--ours", "--theirs")
-                        };
-                        for (label, side, tip) in [
-                            ("Use theirs", theirs, "Take their version of the whole file"),
-                            ("Use mine", mine, "Keep your version of the whole file"),
-                        ] {
-                            if ui
-                                .add_enabled(idle, egui::Button::new(label))
-                                .on_hover_text(tip)
-                                .clicked()
-                            {
-                                acts.push(Action::Ops {
-                                    label: format!("{label} for {}", ed.path),
-                                    ops: ops(&[
-                                        &["checkout", side, "--", &ed.path],
-                                        &["add", "--", &ed.path],
-                                    ]),
-                                    refresh: Refresh::Status,
-                                });
-                            }
-                        }
-                    });
-                });
+                        icons::ButtonKind::Neutral,
+                        icons::ButtonSpec::new(label).enabled(idle),
+                    )
+                    .on_hover_text(tip)
+                    .clicked()
+                    {
+                        acts.push(Action::Ops {
+                            label: format!("{label} for {}", ed.path),
+                            ops: ops(&[
+                                &["checkout", side, "--", &ed.path],
+                                &["add", "--", &ed.path],
+                            ]),
+                            refresh: Refresh::Status,
+                        });
+                    }
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} of {total} resolved",
+                        total.saturating_sub(left).min(total)
+                    ))
+                    .color(if left == 0 { t.success } else { t.warning })
+                    .font(theme::medium(12.0)),
+                );
+                ui.add_space(8.0);
             });
+        });
+        super::widgets::header_separator(ui);
+        if close {
+            acts.push(Action::CloseDiff);
+        }
 
         // Bottom: the result.
         egui::Panel::bottom("conflict_result")
@@ -304,8 +303,8 @@ impl RepoTab {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("RESULT")
-                            .font(theme::semibold(10.5))
+                        RichText::new("Result")
+                            .font(theme::medium(12.0))
                             .color(t.text_faint),
                     );
                     if ed.manual {
