@@ -20,3 +20,5 @@ mod theme;
 mod update;
 mod vscode;
 pub mod window_controls;
+
+pub use icons::ButtonKind;
