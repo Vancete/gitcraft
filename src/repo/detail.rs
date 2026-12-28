@@ -4,7 +4,7 @@ use egui::{Align2, Key, Rect, RichText, Sense, Ui, pos2, vec2};
 
 use super::diff::unstage_args;
 use super::widgets::{self, RowExtra};
-use super::{Action, Dialog, DiffKey, DiffView, Refresh, RepoTab, Reword, abort_action, ops};
+use super::{Action, Dialog, DiffKey, DiffView, Refresh, RepoTab, Reword, ops};
 use crate::git::{Area, ChangedFile, StatusFile};
 use crate::icons;
 use crate::settings::Settings;
@@ -326,7 +326,7 @@ impl RepoTab {
             let (rect, r) =
                 ui.allocate_exact_size(vec2(ui.available_width(), widgets::ROW_H), Sense::click());
             if r.hovered() {
-                ui.painter().rect_filled(rect, 0.0, t.hover);
+                widgets::row_highlight(ui, rect, t.hover);
             }
             if r.clicked() {
                 open = !open;
@@ -511,7 +511,7 @@ impl RepoTab {
         egui::Panel::bottom("commit_box")
             .frame(
                 egui::Frame::new()
-                    .fill(t.card)
+                    .fill(t.dock)
                     .inner_margin(egui::Margin::symmetric(12, 10))
                     .stroke(egui::Stroke::new(1.0, t.separator)),
             )
@@ -535,17 +535,6 @@ impl RepoTab {
                                         .color(t.warning)
                                         .font(theme::medium(12.5)),
                                 );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .add_enabled(idle, egui::Button::new("Abort"))
-                                            .clicked()
-                                        {
-                                            acts.push(abort_action(state));
-                                        }
-                                    },
-                                );
                             });
                             let hint = if self.work.conflicted.is_empty() {
                                 "All conflicts resolved: commit to finish."
@@ -558,7 +547,7 @@ impl RepoTab {
 
                 let head = self.refs.head.clone();
                 if !self.work.conflicted.is_empty() {
-                    list_header(ui, "CONFLICTED", self.work.conflicted.len(), None);
+                    list_header(ui, "Conflicted", self.work.conflicted.len(), None);
                     for f in &self.work.conflicted {
                         // No double-click here: marking a file resolved should be meant.
                         match self.work_row(
@@ -581,7 +570,7 @@ impl RepoTab {
                 let unstaged = &self.work.unstaged;
                 if list_header(
                     ui,
-                    "UNSTAGED",
+                    "Unstaged",
                     unstaged.len(),
                     (!unstaged.is_empty() && idle).then_some("Stage all"),
                 ) {
@@ -610,7 +599,7 @@ impl RepoTab {
                 let staged = &self.work.staged;
                 if list_header(
                     ui,
-                    "STAGED",
+                    "Staged",
                     staged.len(),
                     (!staged.is_empty() && idle).then_some("Unstage all"),
                 ) {
@@ -674,53 +663,6 @@ impl RepoTab {
         let t = Tokens::get(ui.ctx());
         let idle = self.busy_op.is_none();
         let rebasing = self.work.in_progress == Some(crate::git::InProgress::Rebase);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(if rebasing {
-                    "CONTINUE REBASE"
-                } else {
-                    "COMMIT"
-                })
-                .font(theme::semibold(10.5))
-                .color(t.text_faint),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let amend = ui
-                    .add_enabled(
-                        !rebasing && !self.refs.head.is_empty(),
-                        egui::Checkbox::new(&mut self.amend, "Amend last commit"),
-                    )
-                    .on_hover_text(
-                        "Rewrite the last commit with the staged changes and this message",
-                    );
-                if amend.changed() && self.amend && self.commit_summary.trim().is_empty() {
-                    // Start from the message being amended.
-                    if let Ok(msg) = crate::git::head_message(&self.path) {
-                        let (summary, body) = msg.split_once('\n').unwrap_or((msg.as_str(), ""));
-                        self.commit_summary = summary.trim().to_owned();
-                        self.commit_body = body.trim().to_owned();
-                    }
-                }
-            });
-        });
-        if self.amend {
-            let pushed = self
-                .refs
-                .current
-                .as_ref()
-                .and_then(|c| self.refs.local.iter().find(|b| &b.name == c))
-                .is_some_and(|b| !b.upstream.is_empty() && b.ahead_behind().0 == 0);
-            if pushed {
-                ui.label(
-                    RichText::new(
-                        "This commit is already pushed: amending rewrites shared history.",
-                    )
-                    .color(t.warning)
-                    .small(),
-                );
-            }
-        }
-        ui.add_space(2.0);
         let summary = ui.add(
             egui::TextEdit::singleline(&mut self.commit_summary)
                 .hint_text("Summary")
@@ -731,7 +673,7 @@ impl RepoTab {
             egui::TextEdit::multiline(&mut self.commit_body)
                 .hint_text("Description (optional)")
                 .desired_width(f32::INFINITY)
-                .desired_rows(3)
+                .desired_rows(2)
                 .margin(egui::Margin::symmetric(8, 6)),
         );
         let len = self.commit_summary.chars().count();
@@ -742,6 +684,76 @@ impl RepoTab {
                     .small(),
             );
         }
+        ui.horizontal(|ui| {
+            let amend = ui
+                .add_enabled(
+                    !rebasing && !self.refs.head.is_empty(),
+                    egui::Checkbox::new(&mut self.amend, "Amend last commit"),
+                )
+                .on_hover_text("Rewrite the last commit with the staged changes and this message");
+            if amend.changed() && self.amend && self.commit_summary.trim().is_empty() {
+                // Start from the message being amended.
+                if let Ok(msg) = crate::git::head_message(&self.path) {
+                    let (summary, body) = msg.split_once('\n').unwrap_or((msg.as_str(), ""));
+                    self.commit_summary = summary.trim().to_owned();
+                    self.commit_body = body.trim().to_owned();
+                }
+            }
+            if self.amend {
+                let pushed = self
+                    .refs
+                    .current
+                    .as_ref()
+                    .and_then(|c| self.refs.local.iter().find(|b| &b.name == c))
+                    .is_some_and(|b| !b.upstream.is_empty() && b.ahead_behind().0 == 0);
+                if pushed {
+                    ui.label(
+                        RichText::new(
+                            "This commit is already pushed: amending rewrites shared history.",
+                        )
+                        .color(t.warning)
+                        .small(),
+                    );
+                }
+            }
+            // The identity is a ghost button showing the name (the email in its tooltip),
+            // opening the saved identities to switch to.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let id = &self.identity;
+                let (label, tip) = if id.name.is_empty() {
+                    ("No identity set".to_owned(), "Commit as…".to_owned())
+                } else {
+                    (
+                        id.name.clone(),
+                        format!(
+                            "{} <{}>{}",
+                            id.name,
+                            id.email,
+                            if id.local { "" } else { " · global" }
+                        ),
+                    )
+                };
+                let who =
+                    icons::button(ui, icons::ButtonKind::Ghost, icons::ButtonSpec::new(&label))
+                        .on_hover_text(tip);
+                egui::Popup::menu(&who)
+                    .style(crate::theme::menu_style)
+                    .show(|ui| {
+                        let profiles = crate::settings::Settings::get(ui.ctx()).profiles;
+                        if profiles.is_empty() {
+                            ui.label(
+                                RichText::new("Add identities in Settings").color(t.text_faint),
+                            );
+                        }
+                        for p in &profiles {
+                            let label = format!("{} — {} <{}>", p.label, p.name, p.email);
+                            if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
+                                acts.push(Action::SetIdentity(p.name.clone(), p.email.clone()));
+                            }
+                        }
+                    });
+            });
+        });
         ui.add_space(4.0);
         let staged = self.work.staged.len();
         let label = if rebasing {
@@ -762,42 +774,6 @@ impl RepoTab {
             acts.push(Action::Commit);
         }
         resp.on_hover_text("Ctrl+Enter");
-
-        // Who the commit will be by, and the saved identities to switch to.
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let id = &self.identity;
-            let who = if id.name.is_empty() {
-                "No identity set (git config user.name)".to_owned()
-            } else {
-                format!(
-                    "as {} <{}>{}",
-                    id.name,
-                    id.email,
-                    if id.local { "" } else { " · global" }
-                )
-            };
-            ui.add(egui::Label::new(RichText::new(who).color(t.text_faint).small()).truncate());
-            let profiles = crate::settings::Settings::get(ui.ctx()).profiles;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let b = icons::small_button(ui, "user-round", "Commit as…");
-                egui::Popup::menu(&b)
-                    .style(crate::theme::menu_style)
-                    .show(|ui| {
-                        if profiles.is_empty() {
-                            ui.label(
-                                RichText::new("Add identities in Settings").color(t.text_faint),
-                            );
-                        }
-                        for p in &profiles {
-                            let label = format!("{} — {} <{}>", p.label, p.name, p.email);
-                            if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
-                                acts.push(Action::SetIdentity(p.name.clone(), p.email.clone()));
-                            }
-                        }
-                    });
-            });
-        });
     }
 }
 
@@ -880,7 +856,6 @@ fn files_header(ui: &mut Ui, files: &[ChangedFile], note: Option<&str>) {
     });
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 0.0, t.tab_strip);
     let y = rect.center().y;
     let r = p.text(
         pos2(rect.left() + 14.0, y),
@@ -907,67 +882,48 @@ fn files_header(ui: &mut Ui, files: &[ChangedFile], note: Option<&str>) {
         theme::mono(11.0),
         t.danger,
     );
-    // Path / Tree, the one in use underlined.
+    // List / Tree on the right, then the note left of it (merge commits only).
+    let mut right = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                pos2(rect.left() + 12.0, rect.top()),
+                rect.max - vec2(12.0, 0.0),
+            ))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
     let mut settings = Settings::get(ui.ctx());
-    let mut right = rect.right() - 6.0;
-    for (tree, icon, tip) in [
-        (true, "folder-tree", "Files in a tree of their folders"),
-        (false, "list", "Files as a list of paths"),
-    ] {
-        let r = Rect::from_center_size(pos2(right - 10.0, y), vec2(20.0, 20.0));
-        let b = ui
-            .interact(r, ui.id().with(("files-view", tree)), Sense::click())
-            .on_hover_text(tip);
-        let on = settings.files_as_tree == tree;
-        if b.hovered() {
-            ui.painter().rect_filled(r, t.radius_sm, t.pressed);
-        }
-        icons::paint(
-            ui,
-            r,
-            icon,
-            13.0,
-            if on || b.hovered() {
-                t.text
-            } else {
-                t.text_faint
-            },
-        );
-        if on {
-            widgets::active_underline(ui, r, t.accent);
-        }
-        if b.clicked() && !on {
-            settings.files_as_tree = tree;
-            settings.set(ui.ctx());
-        }
-        right = r.left() - 2.0;
+    let picked = icons::segmented(
+        &mut right,
+        "files-view",
+        &["List", "Tree"],
+        usize::from(settings.files_as_tree),
+        false,
+        &[true, true],
+    );
+    if (picked == 1) != settings.files_as_tree {
+        settings.files_as_tree = picked == 1;
+        settings.set(ui.ctx());
     }
     if let Some(note) = note {
-        ui.painter().text(
-            pos2(right - 6.0, y),
-            Align2::RIGHT_CENTER,
-            note,
-            egui::FontId::proportional(11.0),
-            t.text_faint,
-        );
+        // Added after the segmented control, so it lands to its left.
+        right.label(RichText::new(note).size(11.0).color(t.text_faint));
     }
 }
 
-/// A list title with a count and an optional text button on the right. Returns the click.
+/// A list title with a count and an optional ghost button on the right. Returns the click.
+/// No band behind it: the panel surface and the rows are enough.
 fn list_header(ui: &mut Ui, title: &str, count: usize, button: Option<&str>) -> bool {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 0.0, t.tab_strip);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
     let y = rect.center().y;
-    let r = p.text(
+    let r = ui.painter().text(
         pos2(rect.left() + 12.0, y),
         Align2::LEFT_CENTER,
         title,
-        theme::semibold(11.0),
+        theme::medium(12.0),
         t.text_dim,
     );
-    p.text(
+    ui.painter().text(
         pos2(r.right() + 8.0, y),
         Align2::LEFT_CENTER,
         count.to_string(),
@@ -975,21 +931,20 @@ fn list_header(ui: &mut Ui, title: &str, count: usize, button: Option<&str>) -> 
         t.text_faint,
     );
     let Some(label) = button else { return false };
-    let galley = p.layout_no_wrap(label.to_owned(), theme::medium(11.5), t.accent);
-    let b = egui::Rect::from_center_size(
-        pos2(rect.right() - 12.0 - galley.size().x / 2.0 - 6.0, y),
-        vec2(galley.size().x + 12.0, 22.0),
+    let mut right = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                pos2(rect.left() + 12.0, rect.top()),
+                rect.max - vec2(12.0, 0.0),
+            ))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let resp = ui.interact(b, ui.id().with(("list_btn", title)), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(b, t.radius_sm, t.hover);
-    }
-    ui.painter().galley(
-        pos2(b.left() + 6.0, y - galley.size().y / 2.0),
-        galley,
-        t.accent,
-    );
-    resp.clicked()
+    icons::button(
+        &mut right,
+        icons::ButtonKind::Ghost,
+        icons::ButtonSpec::new(label),
+    )
+    .clicked()
 }
 
 fn empty_hint(ui: &mut Ui, text: &str) {

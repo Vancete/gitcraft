@@ -509,9 +509,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
 /// A two-way choice in a track: the selected segment gets the accent 10 % fill and
 /// `accent_ink` text. Returns the selected index, unchanged when a disabled segment is
 /// clicked. `id` salts the segments' ids, so two choices can share one `Ui`.
-/// Phase 7's diff headers are its first callers; until then only the tests
-/// exercise it.
-#[cfg(test)]
+/// Phase 6's file header and Phase 7's diff headers are its callers.
 pub fn segmented(
     ui: &mut Ui,
     id: &str,
