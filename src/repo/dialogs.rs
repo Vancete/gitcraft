@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Key, RichText};
+use egui::{Key, Response, RichText};
 
 use super::widgets;
 use super::{Action, GitHubCli, Refresh, RepoTab, Undo};
@@ -314,7 +314,7 @@ impl RepoTab {
             .fill(t.card)
             .stroke(egui::Stroke::new(1.0, t.field_border))
             .corner_radius(t.radius_lg)
-            .inner_margin(egui::Margin::same(18))
+            .inner_margin(egui::Margin::same(20))
             .shadow(ctx.global_style().visuals.window_shadow);
         let modal = egui::Modal::new(egui::Id::new("gitcraft-dialog"))
             .frame(frame)
@@ -341,9 +341,10 @@ impl RepoTab {
                     checkout,
                     focus,
                 } => {
-                    ui.label(RichText::new("Create branch").font(theme::semibold(15.0)));
+                    ui.label(RichText::new("Create branch").font(theme::semibold(16.0)));
                     ui.label(RichText::new(format!("Starting at {at_label}")).color(t.text_dim));
                     ui.add_space(10.0);
+                    ui.label(RichText::new("Name").color(t.text_dim).small());
                     let edit = ui.add(
                         egui::TextEdit::singleline(name)
                             .hint_text("feature/my-branch")
@@ -363,7 +364,7 @@ impl RepoTab {
                     ui.add_space(12.0);
                     let valid = !name.trim().is_empty();
                     let mut outcome = Outcome::Open;
-                    ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::primary_button(ui, "Create", valid, 90.0).clicked()
                             || (enter && valid)
                         {
@@ -385,10 +386,7 @@ impl RepoTab {
                                 undo: Undo::Custom { undo, redo: vec![args] },
                             });
                         }
-                        if ui
-                            .add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, 30.0)))
-                            .clicked()
-                        {
+                        if cancel(ui).clicked() {
                             outcome = Outcome::Cancel;
                         }
                     });
@@ -404,7 +402,7 @@ impl RepoTab {
                     focus,
                     ..
                 } => {
-                    ui.label(RichText::new("Add worktree").font(theme::semibold(15.0)));
+                    ui.label(RichText::new("Add worktree").font(theme::semibold(16.0)));
                     ui.label(
                         RichText::new(
                             "A second working folder of this repository, on its own branch.",
@@ -421,6 +419,7 @@ impl RepoTab {
                     });
                     ui.add_space(4.0);
                     if *new_branch {
+                        ui.label(RichText::new("Branch name").color(t.text_dim).small());
                         let edit = ui.add(
                             egui::TextEdit::singleline(new_name)
                                 .hint_text("feature/my-branch")
@@ -487,9 +486,12 @@ impl RepoTab {
                         if edit.changed() {
                             *path_edited = true;
                         }
-                        if ui
-                            .add(egui::Button::new("Browse…").min_size(egui::vec2(80.0, 28.0)))
-                            .clicked()
+                        if crate::icons::button(
+                            ui,
+                            crate::icons::ButtonKind::Neutral,
+                            crate::icons::ButtonSpec::new("Browse…").min_width(80.0),
+                        )
+                        .clicked()
                             && let Some(dir) = rfd::FileDialog::new()
                                 .set_title("Worktree folder")
                                 .pick_folder()
@@ -506,7 +508,7 @@ impl RepoTab {
                     };
                     let valid = name_ok && !path.trim().is_empty();
                     let mut outcome = Outcome::Open;
-                    ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::primary_button(ui, "Add", valid, 90.0).clicked()
                             || (enter && valid)
                         {
@@ -534,10 +536,7 @@ impl RepoTab {
                                 refresh: Refresh::All,
                             });
                         }
-                        if ui
-                            .add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, 30.0)))
-                            .clicked()
-                        {
+                        if cancel(ui).clicked() {
                             outcome = Outcome::Cancel;
                         }
                     });
@@ -551,17 +550,20 @@ impl RepoTab {
                 }
                 Dialog::Stash { message, focus } => {
                     title(ui, "Stash changes", "Puts every change, untracked files included, aside and cleans the working tree.", &t);
+                    labelled(ui, "Message", &t);
                     let edit = field(ui, message, "Message (optional)", focus);
                     let _ = edit;
                     buttons(ui, "Stash", true, enter, || Action::StashPush(message.trim().to_owned()))
                 }
                 Dialog::Tag { at, at_label, name, message, remote, push, focus } => {
                     title(ui, "Create tag", &format!("At {at_label}"), &t);
+                    labelled(ui, "Name", &t);
                     field(ui, name, "v1.2.0", focus);
                     if name.contains(' ') {
                         *name = name.replace(' ', "-");
                     }
                     ui.add_space(4.0);
+                    labelled(ui, "Message", &t);
                     ui.add(
                         egui::TextEdit::multiline(message)
                             .hint_text("Message (optional: makes an annotated tag)")
@@ -599,6 +601,7 @@ impl RepoTab {
                 }
                 Dialog::RenameBranch { old, new, focus } => {
                     title(ui, "Rename branch", &format!("Renames {old} on this computer; its remote copy keeps its name."), &t);
+                    labelled(ui, "New name", &t);
                     field(ui, new, "new-name", focus);
                     if new.contains(' ') {
                         *new = new.replace(' ', "-");
@@ -627,7 +630,7 @@ impl RepoTab {
                     let taken = remotes.iter().any(|r| r.name == name.trim());
                     if matches!(github.owners, Some(Ok(_))) {
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Name of the remote").color(t.text_dim).small());
+                        labelled(ui, "Name of the remote", &t);
                         field(ui, name, "origin", &mut false);
                         if name.contains(' ') {
                             *name = name.replace(' ', "-");
@@ -661,8 +664,10 @@ impl RepoTab {
                     if original.is_none() && github.installed {
                         remote_source(ui, new_repo, name, remotes);
                     }
+                    labelled(ui, "Name", &t);
                     field(ui, name, "origin", focus);
                     ui.add_space(4.0);
+                    labelled(ui, "URL", &t);
                     ui.add(
                         egui::TextEdit::singleline(url)
                             .id_salt("remote-url")
@@ -712,8 +717,10 @@ impl RepoTab {
                         ui.colored_label(t.danger, note.as_str());
                         ui.add_space(6.0);
                     }
+                    labelled(ui, "Username", &t);
                     field(ui, username, "Username", focus);
                     ui.add_space(4.0);
+                    labelled(ui, "Password", &t);
                     ui.add(
                         egui::TextEdit::singleline(password)
                             .password(true)
@@ -738,8 +745,10 @@ impl RepoTab {
                 }
                 Dialog::CreatePr { noun, branch, base, title: pr_title, body, draft, focus } => {
                     title(ui, &format!("Create {noun}"), &format!("{branch} → {base} (the branch is pushed first)"), &t);
+                    labelled(ui, "Title", &t);
                     field(ui, pr_title, "Title", focus);
                     ui.add_space(4.0);
+                    labelled(ui, "Description", &t);
                     ui.add(
                         egui::TextEdit::multiline(body)
                             .hint_text("Description")
@@ -772,7 +781,7 @@ impl RepoTab {
                     refresh,
                     undo,
                 } => {
-                    ui.label(RichText::new(title.as_str()).font(theme::semibold(15.0)));
+                    ui.label(RichText::new(title.as_str()).font(theme::semibold(16.0)));
                     ui.add_space(6.0);
                     ui.add(egui::Label::new(body.as_str()).wrap());
                     if let Some((label, _)) = alternative {
@@ -781,15 +790,15 @@ impl RepoTab {
                     }
                     ui.add_space(14.0);
                     let mut outcome = Outcome::Open;
-                    ui.horizontal(|ui| {
-                        let danger = egui::Button::new(
-                            RichText::new(button.as_str())
-                                .color(egui::Color32::WHITE)
-                                .font(theme::medium(12.5)),
-                        )
-                        .fill(t.danger)
-                        .min_size(egui::vec2(90.0, 30.0));
-                        if ui.add(danger).clicked() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let danger = crate::icons::button(
+                            ui,
+                            crate::icons::ButtonKind::Danger,
+                            crate::icons::ButtonSpec::new(button.as_str())
+                                .dialog(true)
+                                .min_width(90.0),
+                        );
+                        if danger.clicked() {
                             let steps = match (alternative, *use_alternative) {
                                 (Some((_, alt)), true) => alt.clone(),
                                 _ => ops.clone(),
@@ -808,10 +817,7 @@ impl RepoTab {
                                 },
                             });
                         }
-                        if ui
-                            .add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, 30.0)))
-                            .clicked()
-                        {
+                        if cancel(ui).clicked() {
                             outcome = Outcome::Cancel;
                         }
                     });
@@ -844,10 +850,16 @@ fn host_of(url: &str) -> &str {
         .unwrap_or("the remote")
 }
 
+/// A dialog's heading and one line under it.
 fn title(ui: &mut egui::Ui, heading: &str, sub: &str, t: &Tokens) {
-    ui.label(RichText::new(heading).font(theme::semibold(15.0)));
+    ui.label(RichText::new(heading).font(theme::semibold(16.0)));
     ui.label(RichText::new(sub).color(t.text_dim));
     ui.add_space(10.0);
+}
+
+/// A label above a field, in the dialog's secondary text.
+fn labelled(ui: &mut egui::Ui, label: &str, t: &Tokens) {
+    ui.label(RichText::new(label).color(t.text_dim).small());
 }
 
 /// A single-line field that takes the keyboard when the dialog opens.
@@ -917,6 +929,7 @@ fn new_repo_fields(
         ui.colored_label(t.danger, error);
         ui.add_space(6.0);
     }
+    labelled(ui, "Name", t);
     ui.horizontal(|ui| {
         // As tall as the field beside it.
         ui.spacing_mut().interact_size.y = 27.0;
@@ -935,6 +948,7 @@ fn new_repo_fields(
         }
     });
     ui.add_space(4.0);
+    labelled(ui, "Description", t);
     field(
         ui,
         &mut repo.description,
@@ -951,7 +965,18 @@ fn new_repo_fields(
     !repo.owner.is_empty() && !repo.name.is_empty()
 }
 
-/// The primary button (also Enter, when `enter`) and Cancel.
+/// The neutral Cancel button, 32 high, as the first of a dialog's button row.
+fn cancel(ui: &mut egui::Ui) -> Response {
+    crate::icons::button(
+        ui,
+        crate::icons::ButtonKind::Neutral,
+        crate::icons::ButtonSpec::new("Cancel")
+            .dialog(true)
+            .min_width(80.0),
+    )
+}
+
+/// The primary button (also Enter, when `enter`) and Cancel, Cancel first.
 fn buttons(
     ui: &mut egui::Ui,
     label: &str,
@@ -960,14 +985,11 @@ fn buttons(
     done: impl FnOnce() -> Action,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
-    ui.horizontal(|ui| {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if widgets::primary_button(ui, label, valid, 90.0).clicked() || (enter && valid) {
             outcome = Outcome::Done(done());
         }
-        if ui
-            .add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, 30.0)))
-            .clicked()
-        {
+        if cancel(ui).clicked() {
             outcome = Outcome::Cancel;
         }
     });

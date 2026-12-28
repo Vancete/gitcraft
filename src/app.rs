@@ -1006,7 +1006,7 @@ impl App {
             .fill(t.card)
             .stroke(Stroke::new(1.0, t.field_border))
             .corner_radius(t.radius_lg)
-            .inner_margin(egui::Margin::same(18))
+            .inner_margin(egui::Margin::same(20))
             .shadow(ctx.global_style().visuals.window_shadow);
         let mut submit = false;
         let mut cancel = false;
@@ -1015,9 +1015,9 @@ impl App {
             .backdrop_color(egui::Color32::from_black_alpha(110))
             .show(ctx, |ui| {
                 ui.set_width(460.0);
-                ui.label(RichText::new("Clone repository").font(theme::semibold(15.0)));
+                ui.label(RichText::new("Clone repository").font(theme::semibold(16.0)));
                 ui.add_space(10.0);
-                ui.label(RichText::new("URL").color(t.text_dim).small());
+                ui.label(RichText::new("Url").color(t.text_dim).small());
                 let url = ui.add(
                     egui::TextEdit::singleline(&mut form.url)
                         .hint_text("https://github.com/user/repo.git")
@@ -1039,9 +1039,12 @@ impl App {
                             .desired_width(ui.available_width() - 90.0)
                             .margin(egui::Margin::symmetric(8, 6)),
                     );
-                    if ui
-                        .add(egui::Button::new("Browse…").min_size(vec2(80.0, 28.0)))
-                        .clicked()
+                    if icons::button(
+                        ui,
+                        icons::ButtonKind::Neutral,
+                        icons::ButtonSpec::new("Browse…").min_width(80.0),
+                    )
+                    .clicked()
                         && let Some(dir) =
                             rfd::FileDialog::new().set_title("Clone into").pick_folder()
                     {
@@ -1095,16 +1098,19 @@ impl App {
                 let valid = !form.url.trim().is_empty()
                     && !form.parent.trim().is_empty()
                     && !form.name.trim().is_empty();
-                ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enter = ui.input(|i| i.key_pressed(Key::Enter));
                     if crate::repo::primary_button(ui, "Clone", valid, 90.0).clicked()
                         || (enter && valid)
                     {
                         submit = true;
                     }
-                    if ui
-                        .add(egui::Button::new("Cancel").min_size(vec2(80.0, 30.0)))
-                        .clicked()
+                    if icons::button(
+                        ui,
+                        icons::ButtonKind::Neutral,
+                        icons::ButtonSpec::new("Cancel").dialog(true).min_width(80.0),
+                    )
+                    .clicked()
                     {
                         cancel = true;
                     }
@@ -1733,19 +1739,21 @@ impl App {
             .fill(t.card)
             .stroke(Stroke::new(1.0, t.field_border))
             .corner_radius(t.radius_lg)
-            .inner_margin(egui::Margin::same(10))
+            .inner_margin(egui::Margin::symmetric(8, 8))
             .shadow(ctx.global_style().visuals.window_shadow);
         let area = egui::Area::new(egui::Id::new("palette"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_TOP, vec2(0.0, 70.0));
         let resp = area.show(ctx, |ui| {
             frame.show(ui, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(640.0);
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut palette.query)
                         .hint_text("Type a command or a branch…")
                         .desired_width(f32::INFINITY)
-                        .margin(egui::Margin::symmetric(10, 8))
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::symmetric(8, 8))
                         .font(theme::medium(14.0)),
                 );
                 if std::mem::take(&mut palette.focus) {
@@ -1754,24 +1762,34 @@ impl App {
                 if edit.changed() {
                     palette.selected = 0;
                 }
-                ui.add_space(6.0);
+                // One separator under the input; the rows below belong to the panel.
+                ui.add(egui::Separator::default());
                 egui::ScrollArea::vertical()
                     .max_height(380.0)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
+                        let mut last_group: Option<&'static str> = None;
                         for (k, &i) in shown.iter().enumerate() {
                             let (label, hint, _) = &entries[i];
+                            if let Some(group) = palette_group(&entries[i])
+                                && last_group != Some(group)
+                            {
+                                ui.add_space(8.0);
+                                ui.label(RichText::new(group).color(t.text_dim).small());
+                                ui.add_space(2.0);
+                                last_group = Some(group);
+                            }
                             let (rect, r) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 28.0),
+                                vec2(ui.available_width(), 32.0),
                                 Sense::click(),
                             );
                             if k == palette.selected {
-                                ui.painter().rect_filled(rect, t.radius_sm, t.row_selected);
+                                ui.painter().rect_filled(rect, t.radius, t.row_selected);
                                 if up || down {
                                     ui.scroll_to_rect(rect, None);
                                 }
                             } else if r.hovered() {
-                                ui.painter().rect_filled(rect, t.radius_sm, t.hover);
+                                ui.painter().rect_filled(rect, t.radius, t.hover);
                             }
                             ui.painter().text(
                                 pos2(rect.left() + 10.0, rect.center().y),
@@ -1868,7 +1886,7 @@ impl App {
             .fill(t.card)
             .stroke(Stroke::new(1.0, t.field_border))
             .corner_radius(t.radius_lg)
-            .inner_margin(egui::Margin::same(18))
+            .inner_margin(egui::Margin::same(20))
             .shadow(ctx.global_style().visuals.window_shadow);
         let confirm = request.is_confirmation();
         let mut answer: Option<Option<String>> = None;
@@ -1886,7 +1904,7 @@ impl App {
                     } else {
                         "SSH asks for a password"
                     };
-                    ui.label(RichText::new(title).font(theme::semibold(15.0)));
+                    ui.label(RichText::new(title).font(theme::semibold(16.0)));
                 });
                 ui.add_space(8.0);
                 ui.label(RichText::new(&request.prompt).color(t.text_dim));
@@ -1905,18 +1923,30 @@ impl App {
                     }
                     ui.add_space(10.0);
                 }
-                ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let ok = if confirm { "Trust and connect" } else { "OK" };
-                    let primary =
-                        egui::Button::new(RichText::new(ok).color(t.accent_text)).fill(t.accent);
-                    if ui.add(primary).clicked() {
+                    if icons::button(
+                        ui,
+                        icons::ButtonKind::Primary,
+                        icons::ButtonSpec::new(ok).dialog(true).min_width(90.0),
+                    )
+                    .clicked()
+                    {
                         answer = Some(Some(if confirm {
                             "yes".to_owned()
                         } else {
                             typed.clone()
                         }));
                     }
-                    if ui.button("Cancel").clicked() {
+                    if icons::button(
+                        ui,
+                        icons::ButtonKind::Neutral,
+                        icons::ButtonSpec::new("Cancel")
+                            .dialog(true)
+                            .min_width(80.0),
+                    )
+                    .clicked()
+                    {
                         answer = Some(None);
                     }
                 });
@@ -1940,7 +1970,7 @@ impl App {
             .fill(t.card)
             .stroke(Stroke::new(1.0, t.field_border))
             .corner_radius(t.radius_lg)
-            .inner_margin(egui::Margin::same(18))
+            .inner_margin(egui::Margin::same(20))
             .shadow(ctx.global_style().visuals.window_shadow);
         let mut close = false;
         let resp = egui::Modal::new(egui::Id::new("manual"))
@@ -1985,11 +2015,8 @@ impl App {
                 for toast in &self.toasts {
                     egui::Frame::new()
                         .fill(t.card)
-                        .stroke(Stroke::new(
-                            1.0,
-                            if toast.error { t.danger } else { t.success },
-                        ))
-                        .corner_radius(t.radius_lg)
+                        .stroke(Stroke::new(1.0, t.field_border))
+                        .corner_radius(t.radius)
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .shadow(ctx.global_style().visuals.popup_shadow)
                         .show(ui, |ui| {
@@ -2020,6 +2047,31 @@ fn fuzzy(haystack: &str, needle: &str) -> bool {
         .all(|n| chars.any(|h| h == n))
 }
 
+/// The palette's group label for an entry, in display order: Repository, Branches,
+/// Compare and merge, App. `None` for entries that belong to no group (the app's own).
+fn palette_group(entry: &(String, String, Entry)) -> Option<&'static str> {
+    match &entry.2 {
+        Entry::App(_) => Some("App"),
+        Entry::Repo(_) => {
+            let label = entry.0.as_str();
+            if label.starts_with("Check out")
+                || label.starts_with("Create branch")
+                || label.starts_with("Create tag")
+            {
+                Some("Branches")
+            } else if label.contains("Compare")
+                || label.contains("Merge")
+                || label.contains("Rebase")
+                || label.starts_with("Changes")
+            {
+                Some("Compare and merge")
+            } else {
+                Some("Repository")
+            }
+        }
+    }
+}
+
 /// A desktop notification, on its own thread (it can take a moment to show).
 fn notify(text: &str) {
     let text = text.to_owned();
@@ -2034,7 +2086,7 @@ fn notify(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Saved, fuzzy, window_icon};
+    use super::{AppCommand, Entry, Saved, fuzzy, palette_group, window_icon};
     use crate::tab_look::{TabColor, TabLook};
 
     /// A storage that keeps strings in memory, as eframe's own does on disk.
@@ -2094,5 +2146,29 @@ mod tests {
         assert!(fuzzy("check out main", "co main"));
         assert!(!fuzzy("fetch", "push"));
         assert!(fuzzy("anything", ""));
+    }
+
+    #[test]
+    fn palette_groups_in_display_order() {
+        let repo = |label: &str| (label.to_owned(), "hint".to_owned(), Entry::Repo(0));
+        assert_eq!(palette_group(&repo("Fetch")), Some("Repository"));
+        assert_eq!(palette_group(&repo("Check out main")), Some("Branches"));
+        assert_eq!(palette_group(&repo("Create tag")), Some("Branches"));
+        assert_eq!(
+            palette_group(&repo("Compare main with feature")),
+            Some("Compare and merge")
+        );
+        assert_eq!(
+            palette_group(&repo("Merge feature into main")),
+            Some("Compare and merge")
+        );
+        assert_eq!(
+            palette_group(&(
+                "New tab".to_owned(),
+                String::new(),
+                Entry::App(AppCommand::NewTab)
+            )),
+            Some("App")
+        );
     }
 }

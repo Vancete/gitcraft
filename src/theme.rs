@@ -344,29 +344,20 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Menus and context menus: no border, rows highlighted from edge to edge with room for the
-/// text, a margin only above and below (where the menu's corners are rounded).
+/// Menus and context menus: raised `card` with a 1 px border, 4 px of padding, and rows
+/// rounded at radius 6, so the highlight never touches the menu's edge.
 pub fn menu_style(s: &mut egui::Style) {
-    s.spacing.menu_margin = egui::Margin::symmetric(0, 6);
-    s.spacing.button_padding = egui::vec2(16.0, 7.0);
-    s.spacing.item_spacing.y = 0.0;
-    s.visuals.window_stroke = Stroke::NONE;
-    // A shade darker than cards on dark themes, with lighter separators.
-    let fill = s.visuals.window_fill;
-    let (fill, line) = if s.visuals.dark_mode {
-        let fill = fill.lerp_to_gamma(Color32::BLACK, 0.3);
-        (fill, fill.lerp_to_gamma(Color32::WHITE, 0.2))
-    } else {
-        (fill, fill.lerp_to_gamma(Color32::BLACK, 0.15))
-    };
-    s.visuals.window_fill = fill;
-    s.visuals.popup_shadow.color = s.visuals.popup_shadow.color.gamma_multiply(0.6);
-    s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
+    s.spacing.menu_margin = egui::Margin::same(4);
+    s.spacing.button_padding = egui::vec2(12.0, 6.0);
+    s.spacing.item_spacing.y = 2.0;
+    // `apply` already paints windows in `card` with a `field_border` stroke and a shadow;
+    // only the menu's corner radius differs from a dialog's.
+    s.visuals.menu_corner_radius = CornerRadius::same(8);
     let w = &mut s.visuals.widgets;
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
     for wv in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
         wv.bg_stroke = Stroke::NONE;
-        wv.corner_radius = CornerRadius::ZERO;
+        wv.corner_radius = CornerRadius::same(6);
     }
 }
 
