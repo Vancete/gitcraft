@@ -2804,22 +2804,20 @@ impl RepoTab {
             .frame(
                 egui::Frame::new()
                     .fill(t.chrome)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
-                    .stroke(egui::Stroke::new(1.0, t.separator)),
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
             )
             .show(ui, |ui| self.toolbar(ui, &mut acts));
-        let side = egui::Frame::new().fill(t.card);
         egui::Panel::left("repo_branches")
             .resizable(true)
             .default_size(270.0)
             .size_range(170.0..=520.0)
-            .frame(side)
+            .frame(egui::Frame::new().fill(t.sidebar))
             .show(ui, |ui| self.sidebar(ui, &mut acts));
         egui::Panel::right("repo_detail")
             .resizable(true)
             .default_size(420.0)
             .size_range(280.0..=900.0)
-            .frame(side)
+            .frame(egui::Frame::new().fill(t.dock))
             .show(ui, |ui| self.detail_panel(ui, &mut acts));
         if self.terminal_open {
             egui::Panel::bottom("repo_terminal")
