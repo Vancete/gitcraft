@@ -124,11 +124,13 @@ impl RepoTab {
                                     let here = current.starts_with(&format!("{path}/"));
                                     let id =
                                         ui.id().with(("branch-folder", &self.path, "local", &path));
+                                    // One indent past the heading, like Remotes'
+                                    // folders, so the list reads as under Local.
                                     let shown = folder_row(
                                         ui,
                                         id,
                                         &name,
-                                        16.0,
+                                        40.0,
                                         depth,
                                         count,
                                         here,
@@ -266,10 +268,11 @@ impl RepoTab {
         let full = local_ref(&b.name);
         // The checked-out branch is always drawn.
         let eye = (!b.is_head).then(|| self.graph_filter.shows(&full));
+        // One indent past the heading, plus the folder depth inside it.
         let (r, eye_clicked) = branch_row(
             ui,
             label,
-            depth as f32 * TREE_INDENT,
+            TREE_INDENT + depth as f32 * TREE_INDENT,
             b.is_head,
             ahead,
             behind,
