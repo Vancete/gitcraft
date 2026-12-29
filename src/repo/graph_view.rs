@@ -17,7 +17,7 @@ use crate::icons;
 use crate::settings::Settings;
 use crate::theme::{self, Tokens};
 
-const ROW_H: f32 = 28.0;
+const ROW_H: f32 = 30.0;
 /// Space between rows, which the graph's lines cross.
 const ROW_GAP: f32 = 2.0;
 /// From one row to the next.
@@ -26,17 +26,10 @@ const LANE_W: f32 = 16.0;
 /// Radius of the corner where a line from a dot turns into another lane.
 const CORNER_R: f32 = 7.0;
 const MAX_LANES_SHOWN: usize = 24;
-/// How much darker the pills that are not checked out are (0 = same colour, 1 = black).
-const DIMMED: f32 = 0.4;
-/// A translucent black, so the column handles read as dark on every theme's header.
-const HANDLE_COLOR: Color32 = Color32::from_black_alpha(130);
 const HANDLE_WIDTH: f32 = 2.0;
 /// How far a handle sits left of the column it resizes.
 const HANDLE_GAP: f32 = 5.0;
 const AVATAR_D: f32 = 20.0;
-/// Laid over every other row: black at a low opacity, so it darkens whatever the theme's
-/// background is by the same small step.
-const ZEBRA_SHADE: Color32 = Color32::from_black_alpha(20); // 8 %
 
 /// Keeps the widths after a drag of `bar` from the preferred `prefs` in the settings.
 /// Only what changed: hidden columns keep their width. The graph keeps its fit to the lanes
@@ -109,7 +102,7 @@ impl RepoTab {
             let active = resp.hovered() || resp.dragged();
             ui.painter().line_segment(
                 [pos2(x, header.top() + 5.0), pos2(x, header.bottom() - 5.0)],
-                Stroke::new(HANDLE_WIDTH, if active { t.accent } else { HANDLE_COLOR }),
+                Stroke::new(HANDLE_WIDTH, if active { t.accent } else { t.separator }),
             );
             // A dragged graph width can cut lanes off; a double-click fits it to them again.
             if bar == Bar::Graph && resp.double_clicked() {
@@ -198,7 +191,7 @@ impl RepoTab {
         let cols = prefs.squeezed(ui.available_width(), settings.last_resized);
 
         // Column headers.
-        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         {
             let p = ui.painter();
             p.rect_filled(header, 0.0, t.chrome);
@@ -207,24 +200,24 @@ impl RepoTab {
                 Stroke::new(1.0, t.separator),
             );
             let y = header.center().y;
-            let font = theme::semibold(10.5);
+            let font = theme::medium(12.0);
             let right = header.right();
             let mut labels = vec![
-                (header.left() + 10.0, "BRANCH / TAG"),
-                (header.left() + cols.refs + 10.0, "GRAPH"),
-                (header.left() + cols.refs + cols.graph + 6.0, "DESCRIPTION"),
+                (header.left() + 10.0, "Branch"),
+                (header.left() + cols.refs + 10.0, "Graph"),
+                (header.left() + cols.refs + cols.graph + 6.0, "Description"),
             ];
             if cols.hash > 0.0 {
-                labels.push((right - cols.trailing(), "COMMIT"));
+                labels.push((right - cols.trailing(), "Commit"));
             }
             if cols.author > 0.0 {
-                labels.push((right - cols.author - cols.when - cols.date, "AUTHOR"));
+                labels.push((right - cols.author - cols.when - cols.date, "Author"));
             }
             if cols.when > 0.0 {
-                labels.push((right - cols.when - cols.date, "WHEN"));
+                labels.push((right - cols.when - cols.date, "When"));
             }
             if cols.date > 0.0 {
-                labels.push((right - cols.date, "DATE"));
+                labels.push((right - cols.date, "Date"));
             }
             // Each label is clipped where the next column starts, so a narrow window
             // cuts DESCRIPTION short instead of running into AUTHOR.
@@ -842,7 +835,7 @@ impl RepoTab {
                 ui.horizontal(|ui| {
                     icons::inline(ui, "search", 15.0, t.text_faint);
                     let code = self.search.code;
-                    let edit = ui.add(
+                    let edit = crate::icons::field(
                         egui::TextEdit::singleline(&mut self.search.query)
                             .hint_text(if code {
                                 "Search code added or removed by a commit, in all history"
@@ -851,28 +844,19 @@ impl RepoTab {
                             })
                             .desired_width(ui.available_width() - 290.0)
                             .margin(egui::Margin::symmetric(8, 4)),
+                        ui,
                     );
                     // Where to look: commit messages or the code they changed.
-                    for (label, on, tip) in [
-                        (
-                            "Messages",
-                            false,
-                            "Search commit messages, authors and hashes",
-                        ),
-                        (
-                            "Code",
-                            true,
-                            "Search the commits that added or removed this text in a file \
-                             (git log -S)",
-                        ),
-                    ] {
-                        if ui
-                            .selectable_label(code == on, label)
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
-                            acts.push(Action::SearchCode(on));
-                        }
+                    let next = icons::segmented(
+                        ui,
+                        "search-scope",
+                        &["Messages", "Code"],
+                        if code { 1 } else { 0 },
+                        false,
+                        &[true, true],
+                    );
+                    if next != (if code { 1 } else { 0 }) {
+                        acts.push(Action::SearchCode(next == 1));
                     }
                     if std::mem::take(&mut self.search.focus) {
                         edit.request_focus();
@@ -943,18 +927,19 @@ impl RepoTab {
         let stash = self.stash_at(i).and_then(|s| self.stashes.get(s));
         let is_match = self.search.matches.contains(&commit.hash);
         // The row's own band, without the gap.
-        let band = rect.shrink2(vec2(0.0, ROW_GAP / 2.0));
-        // Every other row a shade darker, to follow a row across (a setting).
+        let band = rect.shrink2(vec2(6.0, ROW_GAP / 2.0));
+        // Every other row a shade darker, to follow a row across (a setting): the text
+        // colour at 2 %, so it darkens whatever the theme's background is by the same step.
         if zebra && i % 2 == 1 {
-            painter.rect_filled(band, 0.0, ZEBRA_SHADE);
+            painter.rect_filled(band, 8.0, icons::faded(t.text, 0.02));
         }
 
         if self.selected == Some(i) {
-            painter.rect_filled(band, 0.0, t.row_selected);
+            painter.rect_filled(band, 8.0, t.row_selected);
         } else if resp.hovered() {
-            painter.rect_filled(band, 0.0, t.hover);
+            painter.rect_filled(band, 8.0, t.hover);
         } else if is_match {
-            painter.rect_filled(band, 0.0, t.warning.gamma_multiply(0.10));
+            painter.rect_filled(band, 8.0, t.warning.gamma_multiply(0.10));
         }
         if is_match {
             painter.rect_filled(
@@ -1018,7 +1003,7 @@ impl RepoTab {
                 .ctx()
                 .pointer_hover_pos()
                 .is_some_and(|p| pill.contains(p) && ui.clip_rect().contains(p));
-            if pointer_on && pill_width(&rp, first, has_pr) > pill.width() + 0.5 {
+            if pointer_on && pill_width(&rp, t.text, first, has_pr) > pill.width() + 0.5 {
                 let layer = egui::LayerId::new(
                     egui::Order::Foreground,
                     ui.id().with(("pill-whole", &commit.hash)),
@@ -1058,20 +1043,22 @@ impl RepoTab {
             let mut end = pill.right();
             let mut more_rect = None;
             if more > 0 {
-                let r = Rect::from_min_size(pos2(end + 3.0, mid - 10.0), vec2(more_w - 3.0, 20.0));
-                rp.rect_filled(
+                // A tag in the row's lane, like the row's first pill.
+                let r = Rect::from_min_size(pos2(end + 3.0, mid - 9.0), vec2(more_w - 3.0, 18.0));
+                let ink = icons::tag_text_color(&t, row_color, false);
+                rp.rect_filled(r, 9.0, icons::faded(row_color, 0.14));
+                rp.rect_stroke(
                     r,
-                    CornerRadius::same(t.radius as u8),
-                    row_color
-                        .lerp_to_gamma(Color32::BLACK, 0.35)
-                        .lerp_to_gamma(Color32::BLACK, DIMMED),
+                    9.0,
+                    Stroke::new(1.0, icons::faded(row_color, 0.30)),
+                    egui::StrokeKind::Inside,
                 );
                 rp.text(
                     r.center(),
                     Align2::CENTER_CENTER,
                     format!("+{more}"),
-                    theme::medium(10.5),
-                    Color32::WHITE,
+                    theme::medium(11.0),
+                    ink,
                 );
                 end = r.right();
                 more_rect = Some(r);
@@ -1174,7 +1161,7 @@ impl RepoTab {
         let text_right = rect.right() - cols.trailing() - 10.0;
 
         if is_wip {
-            let font = theme::medium(12.5);
+            let font = theme::medium(13.0);
             let r = painter.text(
                 pos2(x, mid),
                 Align2::LEFT_CENTER,
@@ -1201,9 +1188,9 @@ impl RepoTab {
         }
 
         let font = if is_match {
-            theme::medium(12.5)
+            theme::medium(13.0)
         } else {
-            FontId::proportional(12.5)
+            FontId::proportional(13.0)
         };
         // A stash is marked before its message, to tell it from the commits around it.
         if stash.is_some() {
@@ -1221,18 +1208,19 @@ impl RepoTab {
             pos2(x, rect.top()),
             pos2(text_right, rect.bottom()),
         ));
-        let summary = text_clip.text(
-            pos2(x + 2.0, mid),
-            Align2::LEFT_CENTER,
-            &commit.summary,
-            font.clone(),
-            t.text,
-        );
+        // Cut with an ellipsis, never mid-letter.
+        let at = pos2(x + 2.0, mid);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(commit.summary.clone(), font.clone(), t.text);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((text_right - at.x).max(0.0));
+        let galley = painter.layout_job(job);
+        let summary = Rect::from_min_size(pos2(at.x, at.y - galley.size().y / 2.0), galley.size());
+        text_clip.galley(summary.min, galley, t.text);
         let room = text_right - summary.right() - 12.0;
         if !commit.body.is_empty() && room > 24.0 {
             let mut job = egui::text::LayoutJob::single_section(
                 commit.body.clone(),
-                egui::TextFormat::simple(FontId::proportional(12.5), t.text.gamma_multiply(0.5)),
+                egui::TextFormat::simple(FontId::proportional(13.0), t.text.gamma_multiply(0.5)),
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(room);
             let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -1243,7 +1231,7 @@ impl RepoTab {
             );
         }
 
-        let small = FontId::proportional(11.5);
+        let small = FontId::proportional(12.0);
         if cols.hash > 0.0 {
             painter.text(
                 pos2(rect.right() - cols.trailing(), mid),
@@ -1261,11 +1249,11 @@ impl RepoTab {
                 ),
                 pos2(rect.right() - cols.when - cols.date - 8.0, rect.bottom()),
             );
-            painter.with_clip_rect(author_clip).text(
-                pos2(author_clip.left(), mid),
-                Align2::LEFT_CENTER,
-                &commit.author,
-                small.clone(),
+            cut_text(
+                &painter,
+                author_clip,
+                commit.author.clone(),
+                &small,
                 t.text_dim,
             );
         }
@@ -1274,11 +1262,11 @@ impl RepoTab {
                 pos2(rect.right() - cols.when - cols.date, rect.top()),
                 pos2(rect.right() - cols.date - 8.0, rect.bottom()),
             );
-            painter.with_clip_rect(when_clip).text(
-                pos2(when_clip.left(), mid),
-                Align2::LEFT_CENTER,
+            cut_text(
+                &painter,
+                when_clip,
                 git::relative_time(commit.time, now),
-                small.clone(),
+                &small,
                 t.text_dim,
             );
         }
@@ -1293,6 +1281,15 @@ impl RepoTab {
         }
         resp
     }
+}
+
+/// One line of text at the left of `rect`, centred on its height, cut with an ellipsis.
+fn cut_text(painter: &egui::Painter, rect: Rect, text: String, font: &FontId, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(0.0));
+    let galley = painter.layout_job(job);
+    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    painter.with_clip_rect(rect).galley(at, galley, color);
 }
 
 /// Menu entries comparing `branch` with `current`: what it would bring in (since they
@@ -1447,16 +1444,96 @@ fn badges(decorations: &[String], refs: &Refs) -> Vec<Badge> {
     out
 }
 
-/// Paints a pill with white text and icons, at most `max_w` wide; returns its rect.
-/// How wide `badge`'s pill is with its whole name.
-fn pill_width(painter: &egui::Painter, badge: &Badge, pr: bool) -> f32 {
-    let (lead, trail, font) = pill_parts(badge, pr);
-    let text = painter.layout_no_wrap(badge.label.clone(), font, Color32::WHITE);
-    text.size().x + 16.0 + (lead.len() + trail.len()) as f32 * PILL_ICON
+/// Paints a branch, tag or detached-HEAD tag, at most `max_w` wide; returns its rect. The
+/// checked-out branch is the only solid one; a remote-only branch keeps its colour but loses
+/// the fill and border. Tags take `text_dim` as their colour. Icons follow the same rule as
+/// `icons::tag`, but the tag is painted at a fixed place instead of allocating its own rect.
+fn ref_pill(
+    ui: &Ui,
+    painter: &egui::Painter,
+    left_center: Pos2,
+    badge: &Badge,
+    lane: Color32,
+    max_w: f32,
+    pr: bool,
+) -> Rect {
+    let t = Tokens::get(ui.ctx());
+    // Tags take `text_dim` as their colour; branches and a detached HEAD take the lane's.
+    let color = if badge.kind == BadgeKind::Tag {
+        t.text_dim
+    } else {
+        lane
+    };
+    let font = if badge.head {
+        theme::semibold(11.0)
+    } else {
+        theme::medium(11.0)
+    };
+    let text_color = icons::tag_text_color(&t, color, badge.head);
+    let (lead, trail) = pill_parts(badge, pr);
+    let icons_w = (lead.len() + trail.len()) as f32 * PILL_ICON;
+    let text_room = (max_w - 12.0 - icons_w).max(16.0);
+    let label = truncate(painter, &badge.label, &font, text_room, text_color);
+    let galley = painter.layout_no_wrap(label, font, text_color);
+    let w = (galley.size().x + 12.0 + icons_w).min(max_w);
+    let r = Rect::from_min_size(pos2(left_center.x, left_center.y - 9.0), vec2(w, 18.0));
+    if badge.head {
+        painter.rect_filled(r, 9.0, color);
+    } else if badge.kind != BadgeKind::Branch || badge.local {
+        painter.rect_filled(r, 9.0, icons::faded(color, 0.14));
+        painter.rect_stroke(
+            r,
+            9.0,
+            Stroke::new(1.0, icons::faded(color, 0.30)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let mut x = r.left() + 6.0;
+    for icon in lead {
+        icons::paint(
+            ui,
+            Rect::from_center_size(pos2(x + 6.0, r.center().y), vec2(12.0, 12.0)),
+            icon,
+            11.0,
+            text_color,
+        );
+        x += PILL_ICON;
+    }
+    let gw = galley.size().x;
+    painter.galley(
+        pos2(x, r.center().y - galley.size().y / 2.0),
+        galley,
+        text_color,
+    );
+    x += gw + 1.0;
+    for icon in trail {
+        icons::paint(
+            ui,
+            Rect::from_center_size(pos2(x + 8.0, r.center().y), vec2(12.0, 12.0)),
+            icon,
+            11.0,
+            text_color,
+        );
+        x += PILL_ICON;
+    }
+    r
 }
 
-/// A pill's icons before and after its name, and the name's font.
-fn pill_parts(badge: &Badge, pr: bool) -> (Vec<&'static str>, Vec<&'static str>, FontId) {
+/// How wide `badge`'s tag is with its whole name. The ink is only measured against:
+/// the width depends on the font, not on the colour.
+fn pill_width(painter: &egui::Painter, ink: Color32, badge: &Badge, pr: bool) -> f32 {
+    let font = if badge.head {
+        theme::semibold(11.0)
+    } else {
+        theme::medium(11.0)
+    };
+    let text = painter.layout_no_wrap(badge.label.clone(), font, ink);
+    let (lead, trail) = pill_parts(badge, pr);
+    text.size().x + 12.0 + (lead.len() + trail.len()) as f32 * PILL_ICON
+}
+
+/// A tag's icons before and after its name.
+fn pill_parts(badge: &Badge, pr: bool) -> (Vec<&'static str>, Vec<&'static str>) {
     let mut lead = Vec::new();
     let mut trail = Vec::new();
     match badge.kind {
@@ -1478,82 +1555,23 @@ fn pill_parts(badge: &Badge, pr: bool) -> (Vec<&'static str>, Vec<&'static str>,
             }
         }
     }
-    let font = if badge.head {
-        theme::semibold(11.0)
-    } else {
-        theme::medium(11.0)
-    };
-    (lead, trail, font)
+    (lead, trail)
 }
 
-/// The room each icon of a pill takes.
+/// The room each icon of a tag takes.
 const PILL_ICON: f32 = 15.0;
 
-fn ref_pill(
-    ui: &Ui,
-    painter: &egui::Painter,
-    left_center: Pos2,
-    badge: &Badge,
-    lane: Color32,
-    max_w: f32,
-    pr: bool,
-) -> Rect {
-    const ICON: f32 = PILL_ICON;
-    let t = Tokens::get(ui.ctx());
-    let white = Color32::WHITE;
-    let fill = match badge.kind {
-        BadgeKind::Branch if badge.local => lane,
-        // Only on a remote: a darker shade of the lane.
-        BadgeKind::Branch => lane.lerp_to_gamma(Color32::BLACK, 0.35),
-        BadgeKind::Tag => Color32::from_rgb(104, 104, 112),
-        BadgeKind::DetachedHead => t.warning,
-    };
-    // Every pill but the checked-out one is a darker shade of its colour.
-    let fill = if badge.head {
-        fill
-    } else {
-        fill.lerp_to_gamma(Color32::BLACK, DIMMED)
-    };
-    let (lead, trail, font) = pill_parts(badge, pr);
-    let icons_w = (lead.len() + trail.len()) as f32 * ICON;
-    let text_room = (max_w - 16.0 - icons_w).max(16.0);
-    let label = truncate(painter, &badge.label, &font, text_room);
-    let galley = painter.layout_no_wrap(label, font, white);
-    let w = (galley.size().x + 16.0 + icons_w).min(max_w);
-    let r = Rect::from_min_size(pos2(left_center.x, left_center.y - 10.0), vec2(w, 20.0));
-    painter.rect_filled(r, CornerRadius::same(t.radius as u8), fill);
-    let mut x = r.left() + 7.0;
-    for icon in lead {
-        icons::paint(
-            ui,
-            Rect::from_center_size(pos2(x + 6.0, r.center().y), vec2(12.0, 12.0)),
-            icon,
-            11.0,
-            white,
-        );
-        x += ICON;
-    }
-    let gw = galley.size().x;
-    painter.galley(pos2(x, r.center().y - galley.size().y / 2.0), galley, white);
-    x += gw + 1.0;
-    for icon in trail {
-        icons::paint(
-            ui,
-            Rect::from_center_size(pos2(x + 8.0, r.center().y), vec2(12.0, 12.0)),
-            icon,
-            11.0,
-            white,
-        );
-        x += ICON;
-    }
-    r
-}
-
 /// `text`, cut with an ellipsis to fit `width`.
-fn truncate(painter: &egui::Painter, text: &str, font: &FontId, width: f32) -> String {
+fn truncate(
+    painter: &egui::Painter,
+    text: &str,
+    font: &FontId,
+    width: f32,
+    color: Color32,
+) -> String {
     let fits = |s: &str| {
         painter
-            .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+            .layout_no_wrap(s.to_owned(), font.clone(), color)
             .size()
             .x
             <= width

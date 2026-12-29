@@ -78,50 +78,48 @@ impl RepoTab {
         let t = Tokens::get(ui.ctx());
         let Some(view) = &self.file_view else { return };
 
-        egui::Frame::new()
-            .fill(t.chrome)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .stroke(Stroke::new(1.0, t.separator))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    icons::inline(ui, "history", 16.0, t.icon);
-                    ui.label(egui::RichText::new(&view.path).font(theme::medium(13.0)));
-                    if let Some(rev) = &view.rev {
-                        widgets::chip(
-                            ui,
-                            &format!("at {}", rev.get(..8).unwrap_or(rev)),
-                            t.text_dim,
-                        );
-                    }
-                    ui.add_space(12.0);
-                    for (tab, label) in [(FileTab::History, "History"), (FileTab::Blame, "Blame")] {
-                        let on = view.tab == tab;
-                        let b = ui.add(
-                            egui::Button::new(egui::RichText::new(label).color(if on {
-                                t.text
-                            } else {
-                                t.text_dim
-                            }))
-                            .frame_when_inactive(on),
-                        );
-                        if on {
-                            widgets::active_underline(ui, b.rect, t.accent);
-                        }
-                        if b.clicked() && !on {
-                            acts.push(Action::FileView {
-                                path: view.path.clone(),
-                                rev: view.rev.clone(),
-                                tab,
-                            });
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::small_button(ui, "x", "Close (Esc)").clicked() {
-                            acts.push(Action::CloseFileView);
-                        }
+        let mut picked: Option<FileTab> = None;
+        let close = widgets::centre_header(ui, &view.path, |ui, title| {
+            widgets::file_menu(title, &view.path, view.rev.as_deref(), false, acts);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let selected = if view.tab == FileTab::History { 0 } else { 1 };
+                let next = icons::segmented(
+                    ui,
+                    "file-view-tab",
+                    &["History", "Blame"],
+                    selected,
+                    false,
+                    &[true, true],
+                );
+                if next != selected {
+                    picked = Some(if next == 0 {
+                        FileTab::History
+                    } else {
+                        FileTab::Blame
                     });
-                });
+                }
+                if let Some(rev) = &view.rev {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(format!("at {}", rev.get(..8).unwrap_or(rev)))
+                            .color(t.text_faint)
+                            .font(theme::medium(12.0)),
+                    );
+                }
+                ui.add_space(8.0);
             });
+        });
+        widgets::header_separator(ui);
+        if close {
+            acts.push(Action::CloseFileView);
+        }
+        if let Some(tab) = picked {
+            acts.push(Action::FileView {
+                path: view.path.clone(),
+                rev: view.rev.clone(),
+                tab,
+            });
+        }
 
         match view.tab {
             FileTab::History => self.history_list(ui, acts),
@@ -183,14 +181,14 @@ impl RepoTab {
                         pos2(hash.left() - 16.0, mid),
                         Align2::RIGHT_CENTER,
                         git::relative_time(c.time, now),
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         t.text_dim,
                     );
                     let author = p.text(
                         pos2(when.left() - 16.0, mid),
                         Align2::RIGHT_CENTER,
                         &c.author,
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         t.text_dim,
                     );
                     let mut summary = c.summary.clone();
@@ -205,7 +203,7 @@ impl RepoTab {
                         pos2(rect.left() + 42.0, mid),
                         Align2::LEFT_CENTER,
                         summary,
-                        FontId::proportional(12.5),
+                        FontId::proportional(13.0),
                         t.text,
                     );
                     let resp = resp.on_hover_text(
@@ -281,7 +279,7 @@ impl RepoTab {
                     let gutter_resp =
                         ui.interact(gutter, ui.id().with(("blame", i)), Sense::click());
                     if first {
-                        let small = FontId::proportional(11.5);
+                        let small = FontId::proportional(12.0);
                         if line.uncommitted() {
                             p.text(
                                 pos2(gutter.left() + 10.0, mid),

@@ -21,7 +21,7 @@ const FEATURES: &[(&str, &[&str])] = &[
             "Open, create or clone a repository from the start page; recent ones are listed there.",
             "One tab per repository. Changes made elsewhere (editor, terminal) show up by themselves.",
             "Right-click a tab to give it its own icon and highlight colour.",
-            "Settings › Themes: four code styles, or a VS Code theme imported from your VS Code, which colours the whole window. The palette icon switches between Dark, Medium Gray and Light.",
+            "Settings › Themes: four code styles, or a VS Code theme imported from your VS Code, which colours the whole window. The gear in the tab strip's Appearance menu switches between Dark and Light.",
             "Drag a tab along the strip to reorder the tabs.",
         ],
     ),
@@ -31,10 +31,10 @@ const FEATURES: &[(&str, &[&str])] = &[
             "Every branch with its pill on its latest commit: solid for the checked-out one, a laptop when it is local, a cloud when a remote has it.",
             "Double-click a pill to check that branch out; hover +N to see every branch of the commit, and right-click any of them.",
             "A pill too narrow for its name shows it whole while the pointer is on it.",
-            "The Uncommitted changes row stays on top while the history scrolls, and every other row is a shade darker (both can be turned off in Settings).",
+            "The Uncommitted changes row stays on top while the history scrolls, which can be turned off in Settings › Graph. There you can also shade every other row.",
             "Drag the bars between the column headers to resize the columns; double-click the graph's bar to fit it to its lanes again.",
             "Double-click a branch's pill further on than the branch (its remote, say) to move the branch there: your uncommitted changes are stashed and brought back on top. When the two have diverged, the toolbar offers to rebase, merge or reset instead.",
-            "Hover a branch in the left pane for its eye: hide it from the graph, or right-click it and Solo to draw only that one. The headers count the branches shown; the toolbar shows them all again.",
+            "Hover a branch in the left pane for its eye: hide it from the graph, or right-click it and Solo to draw only that one. The section headers count how many are shown; the toolbar says how many are hidden and shows them all again on a click.",
             "Right-click a commit or a pill for branches, tags, merge, rebase, cherry-pick, revert, reset and more.",
             "Search messages, authors and hashes, or switch to Code to find the commits that added or removed some text.",
             "Interactive rebase: reorder, reword, squash, fix up or drop commits, then start it.",
@@ -137,8 +137,8 @@ pub fn ui(ui: &mut Ui) {
     let heading = |ui: &mut Ui, text: &str| {
         ui.add_space(10.0);
         ui.label(
-            RichText::new(text.to_uppercase())
-                .font(theme::semibold(10.5))
+            RichText::new(text)
+                .font(theme::semibold(11.0))
                 .color(t.text_faint),
         );
         ui.add_space(2.0);
@@ -196,6 +196,6 @@ fn key_chip(ui: &mut Ui, keys: &str) {
         .corner_radius(t.radius_sm)
         .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(keys).font(theme::mono(11.5)).color(t.text));
+            ui.label(RichText::new(keys).font(theme::mono(12.0)).color(t.text));
         });
 }

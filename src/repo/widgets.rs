@@ -5,156 +5,186 @@ use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Ui, pos2, vec2}
 use crate::icons;
 use crate::theme::{self, Tokens};
 
-pub const ROW_H: f32 = 24.0;
+pub const ROW_H: f32 = 28.0;
 
-pub fn toolbar_separator(ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    ui.add_space(4.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, t.separator);
-    ui.add_space(4.0);
-}
-
-/// A rounded label with a tinted background.
-pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let font = theme::medium(11.0);
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    let size = vec2(galley.size().x + 12.0, 18.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(9), color.gamma_multiply(0.18));
-    ui.painter().galley(
-        pos2(rect.left() + 6.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
-    resp
-}
-
-/// The strip at the top of a side panel, like PhotoCraft's panel tab strips: a tab with the
-/// title, and room on the right for buttons.
+/// The header of a page panel: 40 high on the page surface, title at 13 semibold on
+/// the left, buttons on the right. No tab shape, no band — the panel's own separator
+/// line is enough.
 pub fn panel_header(ui: &mut Ui, title: &str, add_buttons: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, t.tab_strip);
-    let font = theme::semibold(11.5);
-    let galley = painter.layout_no_wrap(title.to_owned(), font, t.text);
-    let tab = Rect::from_min_size(
-        pos2(rect.left() + 4.0, rect.top() + 4.0),
-        vec2(galley.size().x + 24.0, rect.height() - 4.0),
-    );
-    painter.rect_filled(
-        tab,
-        CornerRadius {
-            nw: t.radius as u8,
-            ne: t.radius as u8,
-            sw: 0,
-            se: 0,
-        },
-        t.card,
-    );
-    painter.galley(
-        pos2(tab.left() + 12.0, tab.center().y - galley.size().y / 2.0),
-        galley,
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    ui.painter().text(
+        pos2(rect.left() + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        theme::semibold(13.0),
         t.text,
-    );
-    let buttons = Rect::from_min_max(
-        pos2(tab.right() + 4.0, rect.top()),
-        rect.max - vec2(6.0, 0.0),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(buttons)
+            .max_rect(Rect::from_min_max(
+                pos2(rect.left() + 12.0, rect.top()),
+                rect.max - vec2(12.0, 0.0),
+            ))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     add_buttons(&mut child);
 }
 
-/// A collapsible section header (`▸ ICON TITLE  count`). Returns whether it is open.
-pub fn section(
-    ui: &mut Ui,
-    id: &str,
-    icon: &str,
-    title: &str,
-    count: impl std::fmt::Display,
-    default_open: bool,
-) -> bool {
-    section_with_button(ui, id, icon, title, count, default_open, None).0
+/// The header of a centre view: 40 high on the page surface, a file name in medium
+/// weight with its folder in `text_faint` on the left, controls in the middle, and the
+/// close at the far right. The closure gets the painted name's click response — for
+/// the file's right-click menu — and a right-to-left child for the controls, so
+/// everything packs in from the right edge and nothing can run under the name. The
+/// close is painted here, first in the row, so it stays at the far right. Returns
+/// whether close was clicked, for the caller to push its close `Action`. The caller
+/// paints the separator line under the row, so the header itself has no fill or stroke.
+pub fn centre_header(ui: &mut Ui, path: &str, add: impl FnOnce(&mut Ui, &Response)) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let y = rect.center().y;
+    let (folder, name) = match path.rsplit_once('/') {
+        Some((dir, name)) => (dir, name),
+        None => ("", path),
+    };
+    // The controls go first: the name and folder are cut where they started last frame.
+    let id = ui.id().with("centre-header-controls");
+    let taken = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let limit = rect.right() - taken - 8.0;
+    let cut = |text: &str, font: egui::FontId, color: Color32, x: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((limit - x).max(16.0));
+        let galley = ui.painter().layout_job(job);
+        let right = x + galley.size().x;
+        ui.painter()
+            .galley(pos2(x, y - galley.size().y / 2.0), galley, color);
+        right
+    };
+    let mut end = cut(name, theme::medium(13.0), t.text, rect.left() + 12.0);
+    if !folder.is_empty() && limit - end > 48.0 {
+        let font = egui::FontId::proportional(12.0);
+        end = cut(folder, font, t.text_faint, end + 8.0);
+    }
+    let title_rect = Rect::from_min_max(
+        pos2(rect.left() + 12.0, rect.top()),
+        pos2(end, rect.bottom()),
+    );
+    let title = ui.interact(
+        title_rect,
+        ui.id().with(("centre-header-title", path)),
+        Sense::click(),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                pos2(title_rect.right() + 8.0, rect.top()),
+                rect.max - vec2(12.0, 0.0),
+            ))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    // First in a right-to-left row, so the close lands at the far right.
+    let close = icons::ghost_icon(&mut child, "x", "Close (Esc)", false, true).clicked();
+    add(&mut child, &title);
+    let taken = rect.right() - child.min_rect().left();
+    ui.data_mut(|d| d.insert_temp(id, taken));
+    close
 }
 
-/// [`section`] with an icon button on the header, left of the count: `(icon, tooltip)`.
-/// Returns (open, button clicked).
-pub fn section_with_button(
+/// A 1 px `separator` line under a [`centre_header`], drawn over the row's bottom edge.
+pub fn header_separator(ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, t.separator);
+}
+
+/// A section's identity: its state key and the icon painted before its label.
+pub struct Section {
+    pub id: &'static str,
+    pub icon: &'static str,
+}
+
+/// A collapsible section header: icon and label, chevron right after it, count at the
+/// right edge. Returns whether it is open. While `filtering`, the section is forced open
+/// regardless of what was remembered.
+pub fn section(
     ui: &mut Ui,
-    id: &str,
-    icon: &str,
+    section: Section,
     title: &str,
     count: impl std::fmt::Display,
     default_open: bool,
+    filtering: bool,
+) -> bool {
+    section_with_button(ui, section, title, count, default_open, filtering, None).0
+}
+
+/// [`section`] with a `+` button on the header, left of the count. The button only shows
+/// while the header is hovered or focused, so a resting sidebar stays quiet. Returns
+/// (open, button clicked).
+pub fn section_with_button(
+    ui: &mut Ui,
+    section: Section,
+    title: &str,
+    count: impl std::fmt::Display,
+    default_open: bool,
+    filtering: bool,
     button: Option<(&str, &str)>,
 ) -> (bool, bool) {
     let t = Tokens::get(ui.ctx());
-    let id = ui.id().with(("section", id));
+    ui.add_space(12.0);
+    let id = ui.id().with(("section", section.id));
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(default_open);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     if resp.clicked() {
         open = !open;
         ui.data_mut(|d| d.insert_temp(id, open));
     }
-    let painter = ui.painter();
-    if resp.hovered() {
-        painter.rect_filled(rect, 0.0, t.hover);
-    }
+    let open = open || filtering;
     let y = rect.center().y;
-    let chevron = if open {
-        "chevron-down"
-    } else {
-        "chevron-right"
-    };
+    let hovered = resp.hovered() || resp.has_focus();
     icons::paint(
         ui,
-        Rect::from_center_size(pos2(rect.left() + 14.0, y), vec2(14.0, 14.0)),
-        chevron,
+        Rect::from_center_size(pos2(rect.left() + 16.0, y), vec2(16.0, 16.0)),
+        section.icon,
+        14.0,
+        if hovered { t.text } else { t.text_dim },
+    );
+    let text = ui.painter().text(
+        pos2(rect.left() + 28.0, y),
+        Align2::LEFT_CENTER,
+        title,
+        theme::semibold(14.0),
+        if hovered { t.text } else { t.text_dim },
+    );
+    // The count sits by its label; the right edge belongs to the chevron, in one column
+    // down the whole pane.
+    ui.painter().text(
+        pos2(text.right() + 6.0, y),
+        Align2::LEFT_CENTER,
+        count.to_string(),
+        egui::FontId::proportional(11.0),
+        t.text_faint,
+    );
+    icons::paint(
+        ui,
+        Rect::from_center_size(pos2(rect.right() - 14.0, y), vec2(12.0, 12.0)),
+        if open { "chevron-up" } else { "chevron-down" },
         12.0,
         t.text_faint,
     );
-    icons::paint(
-        ui,
-        Rect::from_center_size(pos2(rect.left() + 32.0, y), vec2(14.0, 14.0)),
-        icon,
-        14.0,
-        t.icon,
-    );
-    painter.text(
-        pos2(rect.left() + 46.0, y),
-        Align2::LEFT_CENTER,
-        title,
-        theme::semibold(11.5),
-        t.text_dim,
-    );
-    let count = painter.text(
-        pos2(rect.right() - 10.0, y),
-        Align2::RIGHT_CENTER,
-        count.to_string(),
-        theme::medium(11.0),
-        t.text_faint,
-    );
     let mut clicked = false;
-    if let Some((icon, tooltip)) = button {
-        // Left of the count, however long it reads (`120/870` while branches are hidden).
-        let x = (count.left() - 18.0).min(rect.right() - 36.0);
-        let r = Rect::from_center_size(pos2(x, y), vec2(20.0, 20.0));
-        let b = ui
-            .interact(r, id.with("button"), Sense::click())
-            .on_hover_text(tooltip);
-        if b.hovered() {
-            ui.painter().rect_filled(r, t.radius_sm, t.pressed);
-        }
-        icons::paint(ui, r, icon, 13.0, if b.hovered() { t.text } else { t.icon });
-        clicked = b.clicked();
+    if let Some((icon, tooltip)) = button
+        && ui.rect_contains_pointer(rect)
+    {
+        let r = Rect::from_center_size(pos2(rect.right() - 38.0, y), vec2(20.0, 20.0));
+        clicked = section_add_button(ui, r, id.with("button"), icon, tooltip);
     }
     (open, clicked)
+}
+
+/// Paints a row's highlight: a rounded rect. In a panel without side margins, pass the row
+/// shrunk 6 px on each side, so it is never a full-width band.
+pub fn row_highlight(ui: &mut Ui, rect: Rect, fill: Color32) {
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
 }
 
 pub fn status_color(t: &Tokens, code: char) -> Color32 {
@@ -210,27 +240,27 @@ pub fn file_row_in(
     let hovered = ui.rect_contains_pointer(rect);
     let painter = ui.painter_at(rect);
     if selected {
-        painter.rect_filled(rect, 0.0, t.row_selected);
+        row_highlight(ui, rect.shrink2(vec2(6.0, 0.0)), t.row_selected);
     } else if hovered {
-        painter.rect_filled(rect, 0.0, t.hover);
+        row_highlight(ui, rect.shrink2(vec2(6.0, 0.0)), t.hover);
     }
     let y = rect.center().y;
 
     // Status letter in a small rounded square.
     let color = status_color(&t, code);
-    let badge = Rect::from_center_size(pos2(rect.left() + 18.0 + shift, y), vec2(16.0, 16.0));
-    painter.rect_filled(badge, CornerRadius::same(3), color.gamma_multiply(0.22));
+    let badge = Rect::from_center_size(pos2(rect.left() + 20.0 + shift, y), vec2(16.0, 16.0));
+    painter.rect_filled(badge, CornerRadius::same(4), color.gamma_multiply(0.16));
     let letter = if code == '?' { 'A' } else { code };
     painter.text(
         badge.center(),
         Align2::CENTER_CENTER,
         letter.to_string(),
-        theme::semibold(10.5),
+        theme::semibold(11.0),
         color,
     );
 
     // Right edge first, so the name is clipped before it.
-    let mut right = rect.right() - 8.0;
+    let mut right = rect.right() - 12.0;
     let mut button = None;
     match extra {
         RowExtra::Stats(added, removed) => {
@@ -297,7 +327,7 @@ pub fn file_row_in(
         None => ("", path),
     };
     let text_clip = Rect::from_min_max(
-        pos2(rect.left() + 32.0 + shift, rect.top()),
+        pos2(rect.left() + 36.0 + shift, rect.top()),
         pos2(right, rect.bottom()),
     );
     let tp = painter.with_clip_rect(text_clip);
@@ -305,7 +335,7 @@ pub fn file_row_in(
         pos2(text_clip.left(), y),
         Align2::LEFT_CENTER,
         name,
-        egui::FontId::proportional(12.5),
+        egui::FontId::proportional(13.0),
         t.text,
     );
     let mut faint = String::new();
@@ -322,7 +352,7 @@ pub fn file_row_in(
             pos2(name_rect.right() + 8.0, y),
             Align2::LEFT_CENTER,
             faint,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(12.0),
             t.text_faint,
         );
     }
@@ -335,20 +365,16 @@ pub fn file_row_in(
     FileRowResponse { row, button }
 }
 
-/// A primary (accent-filled) button.
+/// A primary (accent-filled) button. [`icons::button`] with [`icons::ButtonKind::Primary`],
+/// kept for the callers still painting their own layout around it.
 pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool, width: f32) -> Response {
-    let t = Tokens::get(ui.ctx());
-    let fill = if enabled { t.accent } else { t.hover };
-    let text_color = if enabled { t.accent_text } else { t.text_faint };
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(
-            egui::RichText::new(text)
-                .color(text_color)
-                .font(theme::medium(12.5)),
-        )
-        .fill(fill)
-        .min_size(vec2(width, 30.0)),
+    icons::button(
+        ui,
+        icons::ButtonKind::Primary,
+        icons::ButtonSpec::new(text)
+            .dialog(true)
+            .enabled(enabled)
+            .min_width(width),
     )
 }
 
@@ -367,7 +393,7 @@ pub fn avatar(ui: &Ui, center: egui::Pos2, radius: f32, name: &str, email: &str)
         Align2::CENTER_CENTER,
         initials(name),
         theme::semibold(radius * 0.8),
-        Color32::WHITE,
+        t.text,
     );
 }
 
@@ -387,17 +413,6 @@ fn name_hash(name: &str) -> usize {
         .fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize))
 }
 
-/// The accent line under an active toolbar toggle.
-pub fn active_underline(ui: &Ui, button: Rect, color: Color32) {
-    ui.painter().line_segment(
-        [
-            button.left_bottom() + vec2(6.0, -1.0),
-            button.right_bottom() + vec2(-6.0, -1.0),
-        ],
-        egui::Stroke::new(2.0, color),
-    );
-}
-
 /// The terminal panel's strip: one tab per shell, `+` with a shell menu, and close.
 pub fn terminal_tabs(
     ui: &mut Ui,
@@ -406,50 +421,65 @@ pub fn terminal_tabs(
     acts: &mut Vec<super::Action>,
 ) {
     let t = Tokens::get(ui.ctx());
-    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    ui.painter().rect_filled(strip, 0.0, t.tab_strip);
+    // A page-surface strip, not the app surface: the terminal is a dock, not chrome.
+    // The panel's own separator line divides it from the shell below.
+    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    ui.painter().rect_filled(strip, 0.0, t.dock);
+    ui.painter().hline(
+        strip.x_range(),
+        strip.bottom(),
+        egui::Stroke::new(1.0, t.separator),
+    );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(strip.shrink2(vec2(4.0, 0.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Max)),
+            .max_rect(strip.shrink2(vec2(6.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let ui = &mut child;
-    ui.spacing_mut().item_spacing.x = 2.0;
+    ui.spacing_mut().item_spacing.x = 4.0;
     for (i, term) in terminals.iter().enumerate() {
         let selected = i == active;
         let label = format!("{} {}", i + 1, term.shell);
-        let font = if selected {
-            theme::semibold(11.5)
-        } else {
-            theme::medium(11.5)
-        };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label, font, if selected { t.text } else { t.text_dim });
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label, theme::medium(13.0), t.text_dim);
         let (rect, resp) =
-            ui.allocate_exact_size(vec2(galley.size().x + 44.0, 26.0), Sense::click());
-        let shape = CornerRadius {
-            nw: t.radius as u8,
-            ne: t.radius as u8,
-            sw: 0,
-            se: 0,
-        };
+            ui.allocate_exact_size(vec2(galley.size().x + 44.0, 28.0), Sense::click());
+        // Ghost tab: the selected one gets the accent 10 % fill and `accent_ink`
+        // text, `hover` on hover, nothing at rest.
         if selected {
-            ui.painter().rect_filled(rect, shape, t.card);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(t.radius as u8),
+                crate::icons::faded(t.accent, 0.10),
+            );
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, shape, t.hover);
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(t.radius as u8), t.hover);
         }
         icons::paint(
             ui,
             Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), vec2(14.0, 14.0)),
             "square-terminal",
             12.0,
-            t.text_faint,
+            if selected {
+                t.accent_ink
+            } else if resp.hovered() {
+                t.text
+            } else {
+                t.text_dim
+            },
         );
         ui.painter().galley(
             pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
             galley,
-            t.text,
+            if selected {
+                t.accent_ink
+            } else if resp.hovered() {
+                t.text
+            } else {
+                t.text_dim
+            },
         );
         let x_rect =
             Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(16.0, 16.0));
@@ -459,7 +489,13 @@ pub fn terminal_tabs(
         if x.hovered() {
             ui.painter().rect_filled(x_rect, t.radius_sm, t.pressed);
         }
-        icons::paint(ui, x_rect, "x", 11.0, t.text_faint);
+        icons::paint(
+            ui,
+            x_rect,
+            "x",
+            11.0,
+            if x.hovered() { t.text } else { t.text_faint },
+        );
         if x.clicked() {
             acts.push(super::Action::CloseTerminal(i));
         } else if resp.clicked() {
@@ -467,7 +503,7 @@ pub fn terminal_tabs(
         }
     }
     ui.add_space(4.0);
-    let plus = icons::small_button(ui, "plus", "New terminal");
+    let plus = icons::ghost_icon(ui, "plus", "New terminal", false, true);
     if plus.clicked() {
         acts.push(super::Action::NewTerminal {
             shell: None,
@@ -486,7 +522,7 @@ pub fn terminal_tabs(
                 }
             }
         });
-    let more = icons::small_button(ui, "chevron-down", "New terminal with…");
+    let more = icons::ghost_icon(ui, "chevron-down", "New terminal with…", false, true);
     egui::Popup::menu(&more)
         .style(crate::theme::menu_style)
         .show(|ui| {
@@ -501,7 +537,8 @@ pub fn terminal_tabs(
         });
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(4.0);
-        if icons::small_button(ui, "x", "Hide the panel (shells keep running)").clicked() {
+        if icons::ghost_icon(ui, "x", "Hide the panel (shells keep running)", false, true).clicked()
+        {
             acts.push(super::Action::ToggleTerminal);
         }
     });
@@ -594,6 +631,24 @@ pub enum SliderUnit {
     Suffix(&'static str),
 }
 
+/// The section header's `+` as a ghost icon, shown only while the header is hovered
+/// or focused — used by [`section_with_button`].
+fn section_add_button(ui: &mut Ui, rect: Rect, id: egui::Id, icon: &str, tooltip: &str) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, t.radius_sm, t.pressed);
+    }
+    icons::paint(
+        ui,
+        rect,
+        icon,
+        13.0,
+        if resp.hovered() { t.text } else { t.icon },
+    );
+    resp.clicked()
+}
+
 /// A slider: a rail filled up to a round knob in the theme's accent, and the value beside it
 /// to drag or type. Returns the slider's and the box's response together.
 pub fn slider(
@@ -606,7 +661,24 @@ pub fn slider(
     const KNOB: f32 = 7.0;
     let t = Tokens::get(ui.ctx());
     let (min, max) = (*range.start(), *range.end());
+    let number = |ui: &mut Ui, value: &mut f32| {
+        let drag = egui::DragValue::new(value)
+            .range(min..=max)
+            .speed(step.max(0.01));
+        ui.add(match unit {
+            SliderUnit::Percent => drag
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                .custom_parser(|s| {
+                    let n: f64 = s.trim().trim_end_matches('%').trim().parse().ok()?;
+                    Some(n / 100.0)
+                }),
+            SliderUnit::Suffix(suffix) => drag.suffix(suffix),
+        })
+    };
+    // Always the slider, then its number, also where the layout runs right to left.
+    let backwards = ui.layout().prefer_right_to_left();
     ui.horizontal(|ui| {
+        let first = backwards.then(|| number(ui, value));
         let size = vec2(ui.spacing().slider_width, ui.spacing().interact_size.y);
         let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let resp_hover = resp.clone();
@@ -638,19 +710,11 @@ pub fn slider(
         p.circle_filled(pos2(x, y), if lifted { KNOB + 1.0 } else { KNOB }, t.accent);
         let resp = resp.on_hover_cursor(egui::CursorIcon::Grab);
 
-        let mut drag = egui::DragValue::new(value)
-            .range(min..=max)
-            .speed(step.max(0.01));
-        drag = match unit {
-            SliderUnit::Percent => drag
-                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                .custom_parser(|s| {
-                    let n: f64 = s.trim().trim_end_matches('%').trim().parse().ok()?;
-                    Some(n / 100.0)
-                }),
-            SliderUnit::Suffix(suffix) => drag.suffix(suffix),
+        let number = match first {
+            Some(resp) => resp,
+            None => number(ui, value),
         };
-        resp | ui.add(drag)
+        resp | number
     })
     .inner
 }

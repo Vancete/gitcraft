@@ -47,7 +47,7 @@ so your config, credentials and hooks apply as usual.
 - Stashes in the graph, above the commit they were made on, marked with their icon.
 - Each commit's summary, followed by the rest of its message, faded and cut to fit.
 - An _Uncommitted changes_ row on top while the working tree is dirty, kept in view while the
-  history scrolls. Every other row a shade darker. Both can be turned off (Settings).
+  history scrolls (can be turned off). Shading every other row is a setting.
 - Search (Ctrl+F) through messages, authors and hashes of all history, or switch to _Code_ to
   find the commits that added or removed a piece of text in a file (`git log -S`); Enter /
   Shift+Enter jump between results, loading older history when needed.
@@ -119,16 +119,17 @@ so your config, credentials and hooks apply as usual.
 - Double-click a line of a diff, or right-click it, to open the file in your editor at that line.
 - Conflicts open in a three-pane editor: each conflict's two sides with _Ours_, _Theirs_ and
   _Both_ buttons, and the result below (editable). _Use mine_ / _Use theirs_ for a whole file.
-- A merge, rebase, cherry-pick or revert stopped on conflicts shows a banner with _Abort_; the
-  commit box finishes it (_Continue rebase_ during a rebase).
+- A merge, rebase, cherry-pick or revert stopped on conflicts shows a tag with _Abort_ in the
+  toolbar; the commit box finishes it (_Continue rebase_ during a rebase).
 - File history (every commit that changed the file, following renames; click one for its diff)
   and blame (who last changed each line, newer changes marked brighter; click to go to the
   commit).
 
 **Toolbar, terminal, app**
 
-- Undo, redo, Fetch, Pull and Push (with incoming / outgoing counts), new branch, stash, terminal,
-  search, open the folder (Explorer / Finder, your editor), refresh (F5).
+- The current branch (click it to check out another), Undo, redo, Fetch, Pull and Push (with
+  incoming / outgoing counts), terminal and search toggles. New branch, stash, open the folder
+  (Explorer / Finder), open in editor and refresh (F5) live in the toolbar's ⋯ menu.
 - Background fetch every few minutes (Settings; 0 turns it off).
 - HTTPS sign-in: when a remote wants a username and password (or token) and no credential helper
   provides them, a dialog asks and the operation runs again. They stay in memory for the tab;
@@ -142,7 +143,8 @@ so your config, credentials and hooks apply as usual.
   switches. Pull requests and new repositories go through it, and so do git's pushes, pulls and
   clones on GitHub over HTTPS (a setting; a user in the remote's URL goes first). Only the
   account's name is remembered: the tokens stay in `gh`.
-- Manual (F1, or the book in the title bar): what each part does and every keyboard shortcut.
+- Manual (F1, or _Manual and shortcuts_ in the gear menu of the tab strip): what each part does
+  and every keyboard shortcut.
 - Avatars: on a GitHub repository, the authors' GitHub accounts (through `gh` when installed, else
   GitHub's API); on GitLab, the host's avatar API; elsewhere Gravatar (a hash of the email).
   Cached on disk; can be turned off.
@@ -156,7 +158,7 @@ so your config, credentials and hooks apply as usual.
   off).
 - Toasts, and a desktop notification when a long operation ends while the window is in the
   background.
-- Themes: Dark, Medium Gray and Light, from PhotoCraft's Pro palettes.
+- Themes: Dark and Light.
 
 ## Download
 
@@ -223,8 +225,9 @@ was made this way, on a demo repository.
 | `src/desktop_entry.rs`   | applications menu entry for the AppImage                                           |
 | `src/shell_path.rs`      | on macOS, the login shell's PATH for the commands gitcraft starts                  |
 | `src/settings.rs`        | user settings and their form                                                       |
+| `src/form.rs`            | the settings page's tabs, cards and rows                                           |
 | `src/manual.rs`          | the manual (F1): features and keyboard shortcuts                                   |
-| `src/theme.rs`           | colour tokens, fonts, egui style (PhotoCraft's Pro themes)                         |
+| `src/theme.rs`           | colour tokens, fonts, egui style (light and dark, blue on slate)                   |
 | `src/icons.rs`           | embedded Lucide SVG icons, tinted                                                  |
 | `src/terminal.rs`        | integrated terminal: pty, VT parsing (`vt100`), painting, keys, selection          |
 | `src/repo/mod.rs`        | one repository tab: state, background git work, undo / redo, toolbar               |

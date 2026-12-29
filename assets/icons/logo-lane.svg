@@ -1,0 +1,13 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="100 100 312 312"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="48"
+  stroke-linecap="round"
+>
+  <path d="M358 154H210A82 82 0 0 0 128 236V302A82 82 0 0 0 210 384H276A82 82 0 0 0 358 302V277A14 14 0 0 0 344 263H243" />
+  <circle cx="358" cy="154" r="50" fill="currentColor" stroke="none" />
+</svg>

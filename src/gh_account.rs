@@ -5,7 +5,7 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 
 use crate::forge::{self, Account, Login};
 use crate::git;
@@ -17,8 +17,8 @@ use crate::theme::{self, Tokens};
 /// Coming back to the window asks `gh` again, after this long: it signs in elsewhere.
 const STALE: Duration = Duration::from_secs(30);
 
-const PILL_H: f32 = 26.0;
-const AVATAR: f32 = 18.0;
+const PILL_H: f32 = 28.0;
+const AVATAR: f32 = 20.0;
 /// Longer names are cut in the pill.
 const MAX_NAME: f32 = 140.0;
 /// Room the strip's icons need besides the pill; with less, it's just the avatar.
@@ -190,7 +190,7 @@ impl GhAccount {
         let to = to.filter(|to| !own && to.host == shown.host);
         let mut name = egui::text::LayoutJob::simple_singleline(
             to.map_or(&shown.login, |to| &to.login).clone(),
-            theme::medium(12.0),
+            theme::medium(13.0),
             Color32::PLACEHOLDER,
         );
         name.wrap = egui::text::TextWrapping::truncate_at_width(MAX_NAME);
@@ -207,13 +207,9 @@ impl GhAccount {
         };
         let (rect, resp) = ui.allocate_exact_size(vec2(w, PILL_H), sense);
         let lit = several && resp.hovered();
-        ui.painter().rect(
-            rect,
-            PILL_H / 2.0,
-            if lit { t.pressed } else { t.hover },
-            Stroke::new(1.0, t.field_border),
-            egui::StrokeKind::Inside,
-        );
+        if lit {
+            ui.painter().rect_filled(rect, t.radius, t.hover);
+        }
         let y = rect.center().y;
         let face = pos2(rect.left() + 4.0 + AVATAR / 2.0, y);
         if to.is_some() {

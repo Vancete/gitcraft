@@ -540,6 +540,8 @@ pub struct RepoTab {
     queued: Vec<Action>,
     /// A folder the app should open in a new tab (taken by `App`).
     pub open_request: Option<PathBuf>,
+    /// The palette should open with this query already typed (taken by `App`).
+    pub palette_request: Option<String>,
     /// The account of `gh` this repository uses; `None` for whichever is active.
     pub login: Option<Login>,
     /// The app has a dialog of its own open (palette, settings): leave the keys to it.
@@ -628,6 +630,7 @@ impl RepoTab {
             fs_pending: None,
             queued: Vec::new(),
             open_request: None,
+            palette_request: None,
             login: None,
             keys_blocked: false,
             finished: None,
@@ -2800,26 +2803,29 @@ impl RepoTab {
             self.search.focus = true;
         }
 
+        // No frame stroke: the panel's own separator line divides it from the graph.
         egui::Panel::top("repo_toolbar")
             .frame(
                 egui::Frame::new()
                     .fill(t.chrome)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
-                    .stroke(egui::Stroke::new(1.0, t.separator)),
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ui, |ui| self.toolbar(ui, &mut acts));
-        let side = egui::Frame::new().fill(t.card);
         egui::Panel::left("repo_branches")
             .resizable(true)
-            .default_size(270.0)
+            .default_size(256.0)
             .size_range(170.0..=520.0)
-            .frame(side)
+            .frame(
+                egui::Frame::new()
+                    .fill(t.sidebar)
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
+            )
             .show(ui, |ui| self.sidebar(ui, &mut acts));
         egui::Panel::right("repo_detail")
             .resizable(true)
             .default_size(420.0)
             .size_range(280.0..=900.0)
-            .frame(side)
+            .frame(egui::Frame::new().fill(t.dock))
             .show(ui, |ui| self.detail_panel(ui, &mut acts));
         if self.terminal_open {
             egui::Panel::bottom("repo_terminal")
@@ -2851,183 +2857,232 @@ impl RepoTab {
         }
     }
 
+    /// One 44-high row, no dividers: the current branch at the left, the
+    /// status and the remote actions at the right. At the 800-wide minimum
+    /// the status text goes first, then the branch name is cut with "…".
     fn toolbar(&mut self, ui: &mut Ui, acts: &mut Vec<Action>) {
         if self.prompt.is_some() {
             return self.prompt_bar(ui, acts);
         }
         let t = Tokens::get(ui.ctx());
+        let idle = self.busy_op.is_none();
+        let has_remote = !self.remotes.is_empty();
+        let (ahead, behind) = self
+            .refs
+            .current
+            .as_ref()
+            .and_then(|c| self.refs.local.iter().find(|b| &b.name == c))
+            .map(|b| b.ahead_behind())
+            .unwrap_or((0, 0));
+        let (undo_tip, undo_enabled) = match self.undo_stack.last() {
+            Some(e) => (
+                format!("Undo {} (Ctrl+Z)", e.label),
+                idle && !self.undo_stack.is_empty(),
+            ),
+            None => ("Nothing to undo".to_owned(), false),
+        };
+        let (redo_tip, redo_enabled) = match self.redo_stack.last() {
+            Some(e) => (
+                format!("Redo {} (Ctrl+Y)", e.label),
+                idle && !self.redo_stack.is_empty(),
+            ),
+            None => ("Nothing to redo".to_owned(), false),
+        };
+        let fetched = format!(
+            "Fetch all remotes (git fetch --all --prune)\nLast fetched {} ago",
+            short_duration(self.last_fetch.elapsed())
+        );
+        let merge_label = self
+            .work
+            .in_progress
+            .map(|state| format!("{} in progress", state.label()));
+        let merge_abort = self
+            .work
+            .in_progress
+            .map(|state| format!("Abort {}", state.label().to_lowercase()));
+        let hidden = if self.graph_filter.is_active() {
+            let f = &self.graph_filter;
+            if f.solo.is_empty() {
+                let n = f.hidden.len();
+                Some(format!(
+                    "{n} branch{} hidden",
+                    if n == 1 { "" } else { "es" }
+                ))
+            } else {
+                let n = f.solo.len();
+                Some(format!(
+                    "{n} branch{} soloed",
+                    if n == 1 { "" } else { "es" }
+                ))
+            }
+        } else {
+            None
+        };
+        let head = self.refs.head.clone();
+        let branch = self.refs.current.clone();
+        let detached = branch.is_none() && !head.is_empty();
+        let clean = self.work.is_clean();
+        let can_branch = idle && !head.is_empty();
+        let can_stash = idle && !clean;
+
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let idle = self.busy_op.is_none();
-
-            let undo_tip = match self.undo_stack.last() {
-                Some(e) => format!("Undo {} (Ctrl+Z)", e.label),
-                None => "Nothing to undo".to_owned(),
-            };
-            if icons::tool_button(ui, "undo-2", "", idle && !self.undo_stack.is_empty())
-                .on_hover_text(undo_tip)
-                .on_disabled_hover_text("Nothing to undo")
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(branch) = &branch {
+                // The branch switcher: check out any branch through the palette.
+                if icons::button(
+                    ui,
+                    icons::ButtonKind::Neutral,
+                    icons::ButtonSpec::new(branch)
+                        .icon("git-branch")
+                        .chevron()
+                        .max_width(240.0)
+                        .enabled(idle),
+                )
+                .on_hover_text("Check out a branch (Ctrl+P)")
                 .clicked()
-            {
-                acts.push(Action::Undo);
-            }
-            let redo_tip = match self.redo_stack.last() {
-                Some(e) => format!("Redo {} (Ctrl+Y)", e.label),
-                None => "Nothing to redo".to_owned(),
-            };
-            if icons::tool_button(ui, "redo-2", "", idle && !self.redo_stack.is_empty())
-                .on_hover_text(redo_tip)
-                .on_disabled_hover_text("Nothing to redo")
-                .clicked()
-            {
-                acts.push(Action::Redo);
-            }
-            widgets::toolbar_separator(ui);
-
-            let has_remote = !self.remotes.is_empty();
-            let fetched = format!(
-                "Fetch all remotes (git fetch --all --prune)\nLast fetched {} ago",
-                short_duration(self.last_fetch.elapsed())
-            );
-            if icons::tool_button(ui, "cloud-download", "Fetch", idle && has_remote)
-                .on_hover_text(fetched)
-                .clicked()
-            {
-                acts.push(Action::Fetch);
-            }
-            let (ahead, behind) = self
-                .refs
-                .current
-                .as_ref()
-                .and_then(|c| self.refs.local.iter().find(|b| &b.name == c))
-                .map(|b| b.ahead_behind())
-                .unwrap_or((0, 0));
-            if icons::tool_button_count(
-                ui,
-                "arrow-down-to-line",
-                "Pull",
-                behind,
-                idle && has_remote,
-            )
-            .on_hover_text("Fast-forward the current branch (git pull --ff-only)")
-            .clicked()
-            {
-                acts.push(Action::Pull);
-            }
-            if icons::tool_button_count(ui, "arrow-up-from-line", "Push", ahead, idle && has_remote)
-                .on_hover_text("Push the current branch (publishes it if it has no upstream yet)")
-                .clicked()
-            {
-                acts.push(Action::Push);
-            }
-            widgets::toolbar_separator(ui);
-            let head = self.refs.head.clone();
-            if icons::tool_button(ui, "git-branch-plus", "Branch", idle && !head.is_empty())
-                .on_hover_text("Create a branch at HEAD")
-                .clicked()
-            {
-                acts.push(Action::Dialog(Dialog::create_branch(&head, "HEAD")));
-            }
-            if icons::tool_button(ui, "archive", "Stash", idle && !self.work.is_clean())
-                .on_hover_text("Stash all changes, untracked files included")
-                .on_disabled_hover_text("No changes to stash")
-                .clicked()
-            {
-                acts.push(Action::Dialog(Dialog::stash()));
-            }
-            let terminal = icons::tool_button(ui, "square-terminal", "Terminal", true)
-                .on_hover_text("Terminal in the repository folder");
-            if self.terminal_open {
-                widgets::active_underline(ui, terminal.rect, t.accent);
-            }
-            if terminal.clicked() {
-                acts.push(Action::ToggleTerminal);
-            }
-            let search =
-                icons::tool_button(ui, "search", "", true).on_hover_text("Search commits (Ctrl+F)");
-            if self.search.open {
-                widgets::active_underline(ui, search.rect, t.accent);
-            }
-            if search.clicked() {
-                acts.push(Action::ToggleSearch);
-            }
-            let open =
-                icons::tool_button(ui, "external-link", "", true).on_hover_text("Open the folder…");
-            egui::Popup::menu(&open)
-                .style(crate::theme::menu_style)
-                .show(|ui| {
-                    if ui.button(reveal_label()).clicked() {
-                        acts.push(Action::OpenPath(PathBuf::new()));
-                    }
-                    if ui.button("Open in editor").clicked() {
-                        acts.push(Action::OpenInEditor(PathBuf::new()));
-                    }
-                    if ui.button("Copy path").clicked() {
-                        ui.ctx().copy_text(self.path.display().to_string());
-                    }
-                });
-            widgets::toolbar_separator(ui);
-            if icons::tool_button(ui, "refresh-cw", "", !self.loading)
-                .on_hover_text("Reload (F5)")
-                .clicked()
-            {
-                acts.push(Action::Reload);
-            }
-            widgets::toolbar_separator(ui);
-
-            match &self.refs.current {
-                Some(branch) => {
-                    icons::inline(ui, "git-branch", 14.0, t.text_dim);
-                    ui.label(egui::RichText::new(branch).font(crate::theme::medium(12.5)));
-                }
-                None if self.refs.head.is_empty() => {
-                    ui.label(egui::RichText::new("No commits yet").color(t.text_dim));
-                }
-                None => {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Detached HEAD at {}",
-                            self.refs.head.get(..8).unwrap_or(&self.refs.head)
-                        ))
-                        .color(t.warning),
-                    );
-                }
-            }
-
-            // Branches left out of the graph: how many, and a way back to all of them.
-            if self.graph_filter.is_active() {
-                ui.add_space(10.0);
-                let f = &self.graph_filter;
-                let text = if f.solo.is_empty() {
-                    let n = f.hidden.len();
-                    format!("{n} branch{} hidden", if n == 1 { "" } else { "es" })
-                } else {
-                    let n = f.solo.len();
-                    format!("{n} branch{} soloed", if n == 1 { "" } else { "es" })
-                };
-                if icons::tool_button(ui, "eye-off", &text, true)
-                    .on_hover_text("Show every branch in the graph again")
-                    .clicked()
                 {
-                    acts.push(Action::BranchFilter(branch_filter::Change::Clear));
+                    self.palette_request = Some("Check out ".to_owned());
                 }
+            } else if detached {
+                // A detached HEAD is a state, not a branch to check out.
+                let label = egui::RichText::new(format!(
+                    "Detached HEAD at {}",
+                    self.refs.head.get(..8).unwrap_or(&self.refs.head)
+                ))
+                .color(t.warning);
+                ui.add(egui::Label::new(label).truncate());
+            } else {
+                ui.add(
+                    egui::Label::new(egui::RichText::new("No commits yet").color(t.text_dim))
+                        .truncate(),
+                );
             }
-
-            if let Some(state) = self.work.in_progress {
-                ui.add_space(10.0);
-                widgets::chip(ui, &format!("{} in progress", state.label()), t.warning);
-                if ui
-                    .add_enabled(
-                        idle,
-                        egui::Button::new(format!("Abort {}", state.label().to_lowercase())),
+            if let Some(text) = &hidden
+                && icons::button(
+                    ui,
+                    icons::ButtonKind::Neutral,
+                    icons::ButtonSpec::new(text).icon("eye-off").enabled(idle),
+                )
+                .on_hover_text("Show every branch in the graph again")
+                .clicked()
+            {
+                acts.push(Action::BranchFilter(branch_filter::Change::Clear));
+            }
+            if let Some(label) = &merge_label {
+                icons::tag(ui, label, None, t.warning, false, false);
+                if let Some(abort) = &merge_abort
+                    && icons::button(
+                        ui,
+                        icons::ButtonKind::Danger,
+                        icons::ButtonSpec::new(abort).enabled(idle),
                     )
                     .clicked()
+                    && let Some(state) = self.work.in_progress
                 {
                     acts.push(abort_action(state));
                 }
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // This layout runs right to left: the first control added is the rightmost.
+                let more = icons::ghost_icon(ui, "ellipsis", "", false, true);
+                egui::Popup::menu(&more)
+                    .style(crate::theme::menu_style)
+                    .show(|ui| {
+                        ui.add_enabled_ui(can_branch, |ui| {
+                            if ui.button("New branch…").clicked() {
+                                acts.push(Action::Dialog(Dialog::create_branch(&head, "HEAD")));
+                            }
+                        });
+                        ui.add_enabled_ui(can_stash, |ui| {
+                            if ui
+                                .button("Stash changes…")
+                                .on_disabled_hover_text("No changes to stash")
+                                .clicked()
+                            {
+                                acts.push(Action::Dialog(Dialog::stash()));
+                            }
+                        });
+                        ui.separator();
+                        if ui.button(reveal_label()).clicked() {
+                            acts.push(Action::OpenPath(PathBuf::new()));
+                        }
+                        if ui.button("Open in editor").clicked() {
+                            acts.push(Action::OpenInEditor(PathBuf::new()));
+                        }
+                        if ui.button("Copy path").clicked() {
+                            ui.ctx().copy_text(self.path.display().to_string());
+                        }
+                        ui.separator();
+                        ui.add_enabled_ui(!self.loading, |ui| {
+                            if ui.button("Reload (F5)").clicked() {
+                                acts.push(Action::Reload);
+                            }
+                        });
+                    });
+                if icons::ghost_icon(
+                    ui,
+                    "square-terminal",
+                    "Terminal in the repository folder",
+                    self.terminal_open,
+                    true,
+                )
+                .clicked()
+                {
+                    acts.push(Action::ToggleTerminal);
+                }
+                if icons::ghost_icon(
+                    ui,
+                    "search",
+                    "Search commits (Ctrl+F)",
+                    self.search.open,
+                    true,
+                )
+                .clicked()
+                {
+                    acts.push(Action::ToggleSearch);
+                }
+                if icons::button(
+                    ui,
+                    icons::ButtonKind::Neutral,
+                    icons::ButtonSpec::new("Push")
+                        .icon("arrow-up-from-line")
+                        .badge(ahead)
+                        .enabled(idle && has_remote),
+                )
+                .on_hover_text("Push the current branch (publishes it if it has no upstream yet)")
+                .clicked()
+                {
+                    acts.push(Action::Push);
+                }
+                // Pull then Push, in that order and in those places.
+                if icons::button(
+                    ui,
+                    icons::ButtonKind::Neutral,
+                    icons::ButtonSpec::new("Pull")
+                        .icon("arrow-down-to-line")
+                        .badge(behind)
+                        .enabled(idle && has_remote),
+                )
+                .on_hover_text("Fast-forward the current branch (git pull --ff-only)")
+                .clicked()
+                {
+                    acts.push(Action::Pull);
+                }
+                if icons::ghost_icon(ui, "cloud-download", &fetched, false, idle && has_remote)
+                    .clicked()
+                {
+                    acts.push(Action::Fetch);
+                }
+                if icons::ghost_icon(ui, "redo-2", &redo_tip, false, redo_enabled).clicked() {
+                    acts.push(Action::Redo);
+                }
+                if icons::ghost_icon(ui, "undo-2", &undo_tip, false, undo_enabled).clicked() {
+                    acts.push(Action::Undo);
+                }
+                // The status text goes first, so at the narrowest window it
+                // is what is cut.
                 if let Some((msg, is_err)) = &self.status {
                     let color = if *is_err { t.danger } else { t.text_dim };
                     let first_line = headline(msg);

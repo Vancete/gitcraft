@@ -6,6 +6,7 @@ mod avatars;
 mod code_theme;
 mod desktop_entry;
 mod forge;
+mod form;
 mod gh_account;
 mod git;
 mod graph;
@@ -20,3 +21,5 @@ mod theme;
 mod update;
 mod vscode;
 pub mod window_controls;
+
+pub use icons::ButtonKind;
